@@ -291,7 +291,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
         }
     };
 
-    const isAdmin = currentUser?.role === 'admin';
+    const isAdmin = Boolean(currentUser && !currentUser.isGuest && currentUser.role === 'admin');
 
     return (
         <nav

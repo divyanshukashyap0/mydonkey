@@ -2427,6 +2427,12 @@ const AppRoutes = () => {
     const navigate = useNavigate();
 
     const isAlreadyLoggedIn = !isLoading && isAuthenticated && currentUser && !currentUser.isGuest;
+    const isAdminUser = Boolean(
+        isAuthenticated &&
+        currentUser &&
+        !currentUser.isGuest &&
+        (currentUser.role === 'admin' || (currentUser.email && PERMANENT_ADMINS.includes(currentUser.email)))
+    );
 
     return (
         <Routes>
@@ -2469,7 +2475,7 @@ const AppRoutes = () => {
                 element={
                     isLoading ? (
                         <Loader variant="admin" />
-                    ) : (currentUser?.role === 'admin' || Boolean(currentUser?.email && PERMANENT_ADMINS.includes(currentUser.email)) || (isAuthenticated && window.location.pathname.startsWith('/admin'))) ? (
+                    ) : isAdminUser ? (
                         <AdminLayout onExit={() => navigate('/')} />
                     ) : (
                         <Navigate to="/" replace />

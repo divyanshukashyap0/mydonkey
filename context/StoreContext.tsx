@@ -957,7 +957,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         const unsubUserDoc = onSnapshot(doc(db, 'users', fbUser.uid), (doc) => {
             if (doc.exists()) {
                 const data = doc.data() as AppUser;
-                if (data.role === 'admin' || !currentUser) setCurrentUser(data);
+                const isPermanentAdmin = Boolean(data.email && PERMANENT_ADMINS.includes(data.email));
+                setAndPersistUser(isPermanentAdmin ? { ...data, role: 'admin' } : data);
             }
         }, (error) => {
             if (error?.code === 'resource-exhausted' || error?.message?.toLowerCase().includes('quota')) {

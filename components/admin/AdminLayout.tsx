@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Film, Users, Settings, Home, LogOut,
   Tags, CreditCard, Calendar, MessageSquare, ChevronDown, ChevronRight, Menu, X, FileText, Database, Lock, Megaphone
 } from 'lucide-react';
-import { useStore } from '../../context/StoreContext';
+import { useStore, PERMANENT_ADMINS } from '../../context/StoreContext';
 import UsersModule from './UsersModule';
 import ContentManager from './modules/ContentManager';
 import SectionManager from './modules/SectionManager';
@@ -114,8 +114,16 @@ const resolveModuleFromPath = (pathname: string): ModuleType => {
 };
 
 export default function AdminLayout({ onExit }: { onExit: () => void }) {
+  const { currentUser, isAuthenticated, isLoading } = useStore();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const isAdminUser = Boolean(
+    isAuthenticated &&
+    currentUser &&
+    !currentUser.isGuest &&
+    (currentUser.role === 'admin' || (currentUser.email && PERMANENT_ADMINS.includes(currentUser.email)))
+  );
 
   const activeModule = useMemo(() => resolveModuleFromPath(location.pathname), [location.pathname]);
   const [isSidebarOpen, setSidebarOpen] = useState(false);
@@ -124,19 +132,25 @@ export default function AdminLayout({ onExit }: { onExit: () => void }) {
 
   // If path is exactly '/admin' or '/admin/', replace with canonical '/admin/content'
   useEffect(() => {
+    if (!isAdminUser) return;
     if (location.pathname === '/admin' || location.pathname === '/admin/') {
       navigate('/admin/content', { replace: true });
     }
-  }, [location.pathname, navigate]);
+  }, [isAdminUser, location.pathname, navigate]);
 
   // Update webpage document title dynamically based on active admin page
   useEffect(() => {
+    if (!isAdminUser) return;
     const group = SIDEBAR_GROUPS.find(g => g.items.some(i => i.id === activeModule));
     const item = group?.items.find(i => i.id === activeModule);
     if (item) {
       document.title = `${item.label} • Admin mode | MyDonkey`;
     }
-  }, [activeModule]);
+  }, [isAdminUser, activeModule]);
+
+  if (!isLoading && !isAdminUser) {
+    return <Navigate to="/" replace />;
+  }
 
   const toggleGroup = (title: string) => {
     setExpandedGroups(prev =>
