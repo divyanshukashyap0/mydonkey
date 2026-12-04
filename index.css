@@ -8,6 +8,17 @@
   -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
 }
 
+/* Eliminate 300ms tap delay and accidental double-tap zoom on interactive elements */
+button,
+a,
+[role="button"],
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
+}
+
 :focus:not(:focus-visible) {
   outline: none;
 }
@@ -84,8 +95,8 @@
 }
 
 html {
-  scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: none;
 }
 
 /* Apply variables to body */
@@ -93,28 +104,61 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: hidden;
-  scroll-behavior: smooth;
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-body, 'Inter'), sans-serif;
-  transition: background-color 0.3s, color 0.3s;
+  transition: background-color 0.25s, color 0.25s;
 }
 
-/* Global Smooth Scroll across the whole website and all scrollable containers */
-*,
-*::before,
-*::after {
-  scroll-behavior: smooth;
-}
-
+/* Native touch momentum on scrollable containers (without fighting JS scroll restoration or finger swipes) */
 #root,
 .overflow-y-auto,
 .overflow-x-auto,
 .no-scrollbar,
 [data-radix-scroll-area-viewport] {
-  scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
+}
+
+/* Horizontal rails: smooth pan without blocking vertical page scroll */
+.touch-pan-rail {
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Safe-Area Insets for notched phones & gesture navigation bars */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Prevent accidental hover flash / double-tap hover trap on touch-only mobile screens */
+@media (hover: none) and (pointer: coarse) {
+  .touch-press {
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+  }
+  .touch-press:active {
+    transform: scale(0.96);
+    opacity: 0.92;
+  }
 }
 
 /* --- Typography Overrides --- */

@@ -1942,7 +1942,7 @@ const MainLayout = () => {
             const movieHero = movieHeroItems.length > 0 ? movieHeroItems[0] : (movies.find(m => m.youtubeId) || movies[0] || null);
 
             return (
-                <div className="min-h-screen pb-12 bg-[#141414]">
+                <div className="min-h-screen pb-24 md:pb-12 bg-[#141414]">
                     {movieHeroItems.length > 0 ? (
                         <HeroBanner
                             items={movieHeroItems}
@@ -1957,7 +1957,7 @@ const MainLayout = () => {
                         />
                     )}
 
-                    <div className="relative z-10 pl-4 md:pl-12 -mt-12 md:-mt-32 space-y-4 md:space-y-6">
+                    <div className="relative z-10 -mt-10 md:-mt-28 space-y-4 md:space-y-6">
                         {moviePersonalized.recommendations.length > 0 && (
                             <ContentRail
                                 title="Recommended Movies For You"
@@ -1984,7 +1984,7 @@ const MainLayout = () => {
 
                         {renderSections('movie')}
 
-                        <div className="pr-4 md:pr-12">
+                        <div className="px-4 md:px-12">
                             <PaginatedMediaGrid
                                 title="Explore All Movies"
                                 subtitle="Endless collection of Indian cinema blockbusters, Hollywood hits & timeless favorites"
@@ -2016,7 +2016,7 @@ const MainLayout = () => {
             const tvHero = tvHeroItems.length > 0 ? tvHeroItems[0] : (tvShows.find(t => t.youtubeId) || tvShows[0] || null);
 
             return (
-                <div className="min-h-screen pb-12 bg-[#141414]">
+                <div className="min-h-screen pb-24 md:pb-12 bg-[#141414]">
                     {tvHeroItems.length > 0 ? (
                         <HeroBanner
                             items={tvHeroItems}
@@ -2031,7 +2031,7 @@ const MainLayout = () => {
                         />
                     )}
 
-                    <div className="relative z-10 pl-4 md:pl-12 -mt-12 md:-mt-32 space-y-4 md:space-y-6">
+                    <div className="relative z-10 -mt-10 md:-mt-28 space-y-4 md:space-y-6">
                         {tvPersonalized.recommendations.length > 0 && (
                             <ContentRail
                                 title="Recommended Shows For You"
@@ -2058,7 +2058,7 @@ const MainLayout = () => {
 
                         {renderSections('tv')}
 
-                        <div className="pr-4 md:pr-12">
+                        <div className="px-4 md:px-12">
                             <PaginatedMediaGrid
                                 title="Explore All TV Shows"
                                 subtitle="Endless binge-worthy web series, Indian originals & international hits"
@@ -2099,7 +2099,7 @@ const MainLayout = () => {
             const totalPages = Math.ceil(filteredAnime.length / ITEMS_PER_PAGE);
 
             return (
-                <div className="min-h-screen pt-24 px-4 md:px-12 pb-12 relative overflow-hidden">
+                <div className="min-h-screen pt-20 sm:pt-24 px-4 md:px-12 pb-24 md:pb-12 relative overflow-hidden">
                     {/* Background Video */}
                     <div className="absolute inset-0 z-0">
                         <video
@@ -2120,24 +2120,25 @@ const MainLayout = () => {
 
                         {filteredAnime.length > 0 ? (
                             <>
-                                <div className="pt-8 pr-4 md:pr-12">
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-8 gap-4">
+                                <div className="pt-6 md:pt-8">
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-8 gap-3 sm:gap-4">
                                         {visibleAnime.map(item => (
-                                            <div key={item.id} onClick={() => handleDetails(item)} className="group cursor-pointer relative aspect-[2/3] overflow-hidden rounded-xl bg-zinc-900 border border-white/10 hover:border-brand-red/50 transition-all duration-300 hover:scale-105 hover:shadow-[0_0_20px_rgba(229,9,20,0.4)]">
+                                            <div key={item.id} onClick={() => handleDetails(item)} className="group cursor-pointer relative aspect-[2/3] overflow-hidden rounded-xl bg-zinc-900 border border-white/10 md:hover:border-brand-red/50 transition-transform duration-200 md:hover:scale-105 active:scale-[0.96] md:hover:shadow-[0_0_20px_rgba(229,9,20,0.4)] select-none">
                                                 <img
                                                     src={item.poster_path_mobile || item.poster_path || '/logo.png'}
-                                                    className={`w-full h-full ${(item.poster_path_mobile || item.poster_path) ? 'object-cover' : 'object-contain p-4 bg-zinc-900'} transition-transform duration-500 group-hover:scale-110`}
+                                                    className={`w-full h-full ${(item.poster_path_mobile || item.poster_path) ? 'object-cover' : 'object-contain p-4 bg-zinc-900'} transition-transform duration-500 md:group-hover:scale-110`}
                                                     loading="lazy"
+                                                    decoding="async"
                                                     alt={item.title}
                                                     onError={(e) => {
                                                         const t = e.currentTarget;
                                                         if (!t.src.endsWith('/logo.png')) {
                                                             t.src = '/logo.png';
-                                                            t.className = "w-full h-full object-contain p-4 bg-zinc-900 transition-transform duration-500 group-hover:scale-110";
+                                                            t.className = "w-full h-full object-contain p-4 bg-zinc-900 transition-transform duration-500 md:group-hover:scale-110";
                                                         }
                                                     }}
                                                 />
-                                                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-4">
+                                                <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 items-end p-4">
                                                     <div>
                                                         <h3 className="font-bold text-white leading-tight mb-1">{item.title}</h3>
                                                         <div className="text-[10px] text-brand-red font-black uppercase">{item.genres?.[0]}</div>
@@ -2175,12 +2176,12 @@ const MainLayout = () => {
             const myListView = content.filter(c => currentProfile?.myList?.includes(c.id));
 
             return (
-                <div className="pt-24 px-4 md:px-12 pb-12 min-h-screen">
-                    <h1 className="text-3xl font-bold mb-8">My List</h1>
+                <div className="pt-20 sm:pt-24 px-4 md:px-12 pb-24 md:pb-12 min-h-screen">
+                    <h1 className="text-2xl sm:text-3xl font-bold mb-6 sm:mb-8">My List</h1>
                     {myListView.length > 0 ? (
-                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-12">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4 mb-12">
                             {myListView.map(item => (
-                                <div key={item.id} onClick={() => handleDetails(item)} className="cursor-pointer transition-transform hover:scale-105 relative aspect-[2/3]">
+                                <div key={item.id} onClick={() => handleDetails(item)} className="cursor-pointer transition-transform duration-200 md:hover:scale-105 active:scale-[0.96] relative aspect-[2/3] select-none">
                                     <img
                                         src={item.poster_path_mobile || item.poster_path}
                                         className="rounded-lg shadow-lg w-full aspect-[2/3] object-cover"
@@ -2333,8 +2334,10 @@ const MainLayout = () => {
                     subtitle="The video player ran into an error loading this stream. Go back to the previous page or search for another movie or show."
                 >
                     <VideoPlayer
+                        key={playingContent.id}
                         content={playingContent}
                         onClose={handleClosePlayer}
+                        onSelectContent={(nextItem) => handlePlay(nextItem, 'movie')}
                     />
                 </ErrorBoundary>
             )}

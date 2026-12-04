@@ -202,15 +202,19 @@ export const EndlessMediaGrid: React.FC<EndlessMediaGridProps> = ({
                     return (
                         <div
                             key={item.id}
-                            onClick={() => onDetails(item)}
-                            className="group relative cursor-pointer aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900/90 border border-white/10 shadow-lg hover:shadow-[0_10px_30px_rgba(229,9,20,0.3)] hover:border-brand-red/60 transition-all duration-300 hover:scale-[1.04] hover:z-20"
+                            onClick={() => {
+                                if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
+                                onDetails(item);
+                            }}
+                            className="group relative cursor-pointer aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900/90 border border-white/10 shadow-lg md:hover:shadow-[0_10px_30px_rgba(229,9,20,0.3)] md:hover:border-brand-red/60 transition-transform duration-200 md:hover:scale-[1.04] md:hover:z-20 active:scale-[0.96] select-none"
                         >
                             {/* Poster Image */}
                             <img
                                 src={posterSrc}
                                 alt={item.title}
                                 loading="lazy"
-                                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                                decoding="async"
+                                className="w-full h-full object-cover transition-transform duration-500 md:group-hover:scale-105"
                                 onError={(e) => {
                                     const t = e.currentTarget;
                                     if (!t.src.endsWith('/logo.png')) {
@@ -239,8 +243,8 @@ export const EndlessMediaGrid: React.FC<EndlessMediaGridProps> = ({
                                 </div>
                             )}
 
-                            {/* Hover Overlay with details & Quick Play */}
-                            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-3 text-left">
+                            {/* Hover Overlay with details & Quick Play (desktop only) */}
+                            <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex-col justify-end p-3 text-left">
                                 <h3 className="text-white font-bold text-sm leading-snug line-clamp-2 drop-shadow-md mb-1">
                                     {item.title}
                                 </h3>

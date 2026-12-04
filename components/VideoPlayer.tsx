@@ -6,6 +6,7 @@ import { Content, Season, Episode } from '../types';
 import StatsPanel from './StatsPanel';
 import DrivePlayer from './DrivePlayer';
 import ContentLoader from './ContentLoader';
+import MobileWatchFeed from './MobileWatchFeed';
 import { useStore } from '../context/StoreContext';
 import { logUserActivity, incrementWatchTime } from '../utils/activityLogger';
 import { MoviVideo } from './MoviVideo';
@@ -39,6 +40,7 @@ import {
 interface VideoPlayerProps {
     content: Content;
     onClose: () => void;
+    onSelectContent?: (item: Content) => void;
 }
 
 declare global {
@@ -48,10 +50,21 @@ declare global {
     }
 }
 
-const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
+const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectContent }) => {
     const location = useLocation();
     const navigate = useNavigate();
-    const { updatePlaybackProgress, currentUser, updateContentDuration, settings, addToWatchHistory } = useStore();
+    const {
+        updatePlaybackProgress,
+        currentUser,
+        updateContentDuration,
+        settings,
+        addToWatchHistory,
+        content: allCatalogContent,
+        currentProfile,
+        toggleWatchlist,
+        likedContent,
+        toggleLike,
+    } = useStore();
 
     // Embed Ad Shield: Always automatically active to block popups, new tabs, and redirects
     const {
@@ -98,6 +111,32 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
     const [volume, setVolume] = useState(100);
     const [isMuted, setIsMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
+
+    // Reactive smartphone viewport detection for YouTube-style top player + bottom feed
+    const [viewportInfo, setViewportInfo] = useState(() => ({
+        width: typeof window !== 'undefined' ? window.innerWidth : 1024,
+        height: typeof window !== 'undefined' ? window.innerHeight : 768,
+    }));
+
+    useEffect(() => {
+        const updateViewport = () => {
+            setViewportInfo({ width: window.innerWidth, height: window.innerHeight });
+        };
+        window.addEventListener('resize', updateViewport);
+        window.addEventListener('orientationchange', updateViewport);
+        return () => {
+            window.removeEventListener('resize', updateViewport);
+            window.removeEventListener('orientationchange', updateViewport);
+        };
+    }, []);
+
+    const isMobileDevice = useMemo(() => {
+        return typeof navigator !== 'undefined' && /Mobile|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    }, []);
+
+    const isMobile = isMobileDevice || viewportInfo.width < 768;
+    const isPortraitMobile = viewportInfo.width < 768 && viewportInfo.height >= viewportInfo.width;
+    const isMobileSplitMode = isPortraitMobile && !isFullscreen;
     const [isPlayerReady, setIsPlayerReady] = useState(false);
     const [isBuffering, setIsBuffering] = useState(false);
     const [initialLoad, setInitialLoad] = useState(true);
@@ -243,19 +282,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
     const lastSyncedUrlRef = useRef<string>('');
     const lastRecordedEpRef = useRef<string>('');
 
-    // Require episode selection before showing the video player screen for TV series
-    // (unless user opened a direct unique episode URL or clicked Resume on Continue Watching)
+    // Require episode selection before showing the video player screen on desktop
+    // On smartphones, play immediately at the top and show Seasons & Episodes right below (YouTube-style)
     const [hasSelectedEpisode, setHasSelectedEpisode] = useState<boolean>(() =>
-        !isTV || isTrailer || Boolean(routeSeasonEp) || Boolean((content as any).lastSeason)
+        !isTV || isTrailer || Boolean(routeSeasonEp) || Boolean((content as any).lastSeason) || isMobile
     );
     const [isLoadingSeasons, setIsLoadingSeasons] = useState<boolean>(() =>
         isTV && !isTrailer && !(content.seasons && content.seasons.length > 0 && content.seasons.some(s => s.episodes && s.episodes.length > 0))
     );
-    const needsEpisodeSelection = isTV && !isTrailer && !hasSelectedEpisode;
+    const needsEpisodeSelection = isTV && !isTrailer && !hasSelectedEpisode && !isMobile;
 
     useEffect(() => {
-        setHasSelectedEpisode(!isTV || isTrailer || Boolean(routeSeasonEp) || Boolean((content as any).lastSeason));
-    }, [content.id, isTV, isTrailer, Boolean(routeSeasonEp), (content as any).lastSeason]);
+        setHasSelectedEpisode(!isTV || isTrailer || Boolean(routeSeasonEp) || Boolean((content as any).lastSeason) || isMobile);
+    }, [content.id, isTV, isTrailer, Boolean(routeSeasonEp), (content as any).lastSeason, isMobile]);
 
     // Build and navigate to the unique URL for each episode (/watch/:id/season/:s/episode/:e)
     const syncEpisodeUrl = useCallback((seasonNum: number, episodeNum: number) => {
@@ -894,11 +933,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         finishLoading();
     }, [finishLoading]);
 
-    const isMobile = useMemo(() => {
-        return (window.innerWidth <= 768 || window.innerHeight <= 768) && /Mobile|Android|iPhone|iPad/i.test(navigator.userAgent);
-    }, []);
-    const [showEmbedOverlay, setShowEmbedOverlay] = useState(isDirectIframeEmbed && isMobile);
-    const [showDriveOverlay, setShowDriveOverlay] = useState(isDriveVideo && isMobile);
+    const [showEmbedOverlay, setShowEmbedOverlay] = useState(false);
+    const [showDriveOverlay, setShowDriveOverlay] = useState(false);
 
     // Popup Loader state - Only show once per day
     const [showContentLoader, setShowContentLoader] = useState(() => {
@@ -911,27 +947,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         const lastShown = localStorage.getItem('last_video_loader_date');
         return lastShown === new Date().toDateString();
     });
-
-
-
-    // Lock orientation to landscape on mobile once playback screen is visible, unlock on unmount
-    useEffect(() => {
-        if (!isMobile || needsEpisodeSelection) return;
-        const lockOrientation = async () => {
-            try {
-                if (screen.orientation && (screen.orientation as any).lock) {
-                    await (screen.orientation as any).lock('landscape');
-                }
-            } catch (_) { }
-        };
-        void lockOrientation();
-
-        return () => {
-            if (screen.orientation && (screen.orientation as any).unlock) {
-                try { (screen.orientation as any).unlock(); } catch (_) { }
-            }
-        };
-    }, [isMobile, needsEpisodeSelection]);
 
     // Lock document & window scroll during video playback so no scrollbar appears on the side
     useEffect(() => {
@@ -2010,14 +2025,17 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         const now = Date.now();
         const x = e.clientX;
 
-        // Auto-fullscreen and rotate on first tap for mobile to satisfy user gesture policy
-        if (isMobile && !document.fullscreenElement) {
+        // Only auto-fullscreen on non-split landscape mobile playback; portrait split mode stays at top until user taps Fullscreen
+        if (isMobile && !isMobileSplitMode && !document.fullscreenElement) {
             toggleFullscreen();
         }
 
         // Double Tap Logic: 5 seconds skip like YouTube
         if (lastTapRef.current && (now - lastTapRef.current.time) < 320) {
             const isLeft = x < window.innerWidth / 2;
+            if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                navigator.vibrate(10);
+            }
             if (isLeft) {
                 handleSkip(-5);
                 triggerRipple('left', 5);
@@ -2074,10 +2092,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         }, 800);
     };
 
-    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-        if (isDriveVideo) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const pos = (e.clientX - rect.left) / rect.width;
+    const isScrubbingRef = useRef(false);
+
+    const seekByClientX = (clientX: number, targetEl: HTMLDivElement) => {
+        if (isDriveVideo || !duration) return;
+        const rect = targetEl.getBoundingClientRect();
+        if (!rect.width) return;
+        const pos = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
         const newTime = pos * duration;
         setProgress(pos * 100);
 
@@ -2086,6 +2107,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         } else if (playerRef.current) {
             playerRef.current.seekTo(newTime, true);
         }
+    };
+
+    const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+        seekByClientX(e.clientX, e.currentTarget);
     };
 
     const handleSubtitleChange = (track: any) => {
@@ -2216,7 +2241,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                 )}
 
                 {/* Top Header */}
-                <header className="relative z-10 border-b border-white/[0.08] bg-black/40 backdrop-blur-xl shrink-0">
+                <header className="relative z-10 pt-safe border-b border-white/[0.08] bg-black/40 backdrop-blur-xl shrink-0">
                     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                             <button
@@ -2251,7 +2276,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
 
                     {/* Season Tabs */}
                     {dynamicSeasons.length > 1 && (
-                        <div className="max-w-4xl mx-auto px-4 sm:px-6 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
+                        <div className="max-w-4xl mx-auto px-4 sm:px-6 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-rail">
                             {dynamicSeasons.map((s, idx) => {
                                 const isSelected = currentSeasonIdx === idx;
                                 return (
@@ -2433,6 +2458,32 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
         );
     }
 
+    const handleSelectSuggestedContent = useCallback((nextItem: Content) => {
+        setUpNextCountdown(null);
+        setShowEpisodesMenu(false);
+        setShowSettingsMenu(false);
+        if (onSelectContent) {
+            onSelectContent(nextItem);
+            return;
+        }
+        const targetId = nextItem.id || (nextItem.tmdbId ? `tmdb_${nextItem.tmdbId}` : (nextItem.imdbId ? `imdb_${nextItem.imdbId}` : ''));
+        if (!targetId) return;
+        const titleParam = nextItem.title ? `&title=${encodeURIComponent(nextItem.title)}` : '';
+        navigate(`/watch/${encodeURIComponent(targetId)}?mode=movie${titleParam}`, {
+            state: {
+                item: { ...nextItem, id: targetId, playMode: 'movie' },
+                from: '/'
+            }
+        });
+    }, [onSelectContent, navigate]);
+
+    const handleOpenTheatreFromPlayer = useCallback(() => {
+        const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
+        const posterUrl = content.poster_path || content.poster_path_mobile || '';
+        const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
+        navigate(`/theatre?id=${cid}&type=${isTV ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
+    }, [content, isTV, navigate]);
+
     // Final Main Render
     return (
         <div
@@ -2442,11 +2493,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
             onMouseMove={resetInactivityTimer}
             onTouchStart={resetInactivityTimer}
             onClick={resetInactivityTimer}
-            className={`fixed inset-0 z-[100] bg-black flex flex-col font-sans select-none no-scrollbar justify-center items-center overflow-hidden ${!showControls ? 'cursor-none' : ''}`}
+            className={`fixed inset-0 z-[100] bg-[#0a0a0c] flex flex-col font-sans select-none no-scrollbar overflow-hidden ${isMobileSplitMode ? 'justify-start items-stretch' : 'justify-center items-center'} ${!showControls && !isMobileSplitMode ? 'cursor-none' : ''}`}
         >
+            {/* Video Viewport Container: Sticky 16:9 top player on portrait smartphones, full-viewport otherwise */}
+            <div
+                className={isMobileSplitMode
+                    ? 'relative w-full aspect-video max-h-[42dvh] bg-black shrink-0 overflow-hidden pt-safe border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.85)]'
+                    : 'relative flex-1 w-full h-full bg-black overflow-hidden'
+                }
+            >
             {/* On-Screen Display (OSD / HUD) for Volume / Boost Feedback */}
             {osdNotice && (
-                <div className="absolute top-14 md:top-16 left-1/2 -translate-x-1/2 z-[250] pointer-events-none animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute top-12 md:top-16 left-1/2 -translate-x-1/2 z-[250] pointer-events-none animate-in fade-in zoom-in-95 duration-150">
                     <div className="flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-black/85 backdrop-blur-2xl border border-white/20 text-white shadow-[0_8px_32px_rgba(0,0,0,0.8)] ring-1 ring-white/10">
                         {osdNotice.icon === 'zap' && <Zap size={20} className="text-amber-400 fill-amber-400 animate-pulse" />}
                         {osdNotice.icon === 'mute' && <VolumeX size={20} className="text-red-500" />}
@@ -2473,7 +2531,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                             {(isHls || isNativeVideo) ? (
                                 <MoviVideo
                                     ref={videoRef}
-                                    className={`w-full h-full ${isZoomed ? 'object-cover' : (isMobile ? 'object-cover' : 'object-contain')}`}
+                                    className={`w-full h-full ${isZoomed ? 'object-cover' : (isMobileSplitMode ? 'object-contain' : (isMobile ? 'object-cover' : 'object-contain'))}`}
                                     playsInline
                                     autoPlay={playing}
                                     onClick={() => setPlaying(!playing)}
@@ -2601,7 +2659,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
 
             {/* Common Overlays (Error, Skip Intro, Stats) */}
             {playbackError && (
-                <div className="absolute inset-0 z-[250] bg-[#0a0a0d]/95 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center animate-in fade-in">
+                <div className="fixed inset-0 z-[250] bg-[#0a0a0d]/95 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center animate-in fade-in">
                     <div className="w-full max-w-md bg-[#121318] border border-white/15 rounded-3xl p-6 sm:p-8 shadow-[0_25px_80px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
                         <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-brand-red/15 border border-brand-red/30 flex items-center justify-center text-brand-red">
                             <AlertCircle size={28} />
@@ -2666,7 +2724,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
             {!showControls && !isDirectIframeEmbed && !isDriveVideo && (
                 <div
                     id="vp-activity-detector"
-                    className="fixed inset-0 z-[90] bg-transparent select-none cursor-auto"
+                    className="absolute inset-0 z-[90] bg-transparent select-none cursor-auto"
                     onPointerMove={resetInactivityTimer}
                     onMouseMove={resetInactivityTimer}
                     onMouseEnter={resetInactivityTimer}
@@ -2687,7 +2745,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                         e.stopPropagation();
                         resetInactivityTimer();
                     }}
-                    className="fixed top-0 left-1/2 -translate-x-1/2 z-[280] px-8 pt-1.5 pb-3 bg-transparent flex items-center justify-center cursor-pointer group"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 z-[280] px-8 pt-1.5 pb-3 bg-transparent flex items-center justify-center cursor-pointer group"
                 >
                     <span className="w-12 h-1 rounded-full bg-white/35 group-hover:bg-white/75 transition-all shadow-[0_1px_8px_rgba(0,0,0,0.8)]" />
                 </button>
@@ -2697,7 +2755,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
             <header
                 onPointerMove={resetInactivityTimer}
                 onMouseMove={resetInactivityTimer}
-                className={`vp-top-bar fixed top-0 left-0 right-0 z-[300] px-2.5 sm:px-4 md:px-6 pt-2.5 sm:pt-3.5 pb-6 bg-gradient-to-b from-black/90 via-black/45 to-transparent select-none transition-all duration-300 ${showControls
+                className={`vp-top-bar absolute top-0 left-0 right-0 z-[300] px-safe px-2.5 sm:px-4 md:px-6 pt-2.5 sm:pt-3.5 pb-6 bg-gradient-to-b from-black/90 via-black/45 to-transparent select-none transition-all duration-300 ${!isMobileSplitMode ? 'pt-safe' : ''} ${showControls
                     ? 'opacity-100 translate-y-0 pointer-events-auto'
                     : 'opacity-0 -translate-y-2 pointer-events-none'
                     }`}
@@ -2775,23 +2833,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                             >
                                 <SkipForward size={14} className="shrink-0" />
                                 <span className="hidden sm:inline whitespace-nowrap">Next Ep</span>
-                            </button>
-                        )}
-
-                        {/* Fullscreen Toggle for Embed / Drive Players (Cleanly placed in top-right instead of covering iframe bottom-right) */}
-                        {(isDirectIframeEmbed || isDriveVideo) && (
-                            <button
-                                type="button"
-                                onPointerDown={(e) => e.stopPropagation()}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleFullscreen();
-                                }}
-                                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/60 hover:bg-white/20 active:scale-90 border border-white/15 backdrop-blur-md text-white hover:text-brand-red transition-all flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
-                                title={isFullscreen ? "Exit Fullscreen (Esc)" : "Full Screen (F)"}
-                                aria-label="Toggle Fullscreen"
-                            >
-                                {isFullscreen ? <Minimize size={16} className="sm:w-[18px] sm:h-[18px]" /> : <Maximize size={16} className="sm:w-[18px] sm:h-[18px]" />}
                             </button>
                         )}
                     </div>
@@ -2895,18 +2936,40 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                 <div
                     onPointerMove={resetInactivityTimer}
                     onMouseMove={resetInactivityTimer}
-                    className={`vp-controls-bar fixed bottom-0 left-0 right-0 z-[200] px-3 sm:px-5 md:px-8 pt-10 pb-3 sm:pb-4 md:pb-5 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-all duration-300 pointer-events-none ${showControls ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+                    className={`vp-controls-bar absolute bottom-0 left-0 right-0 z-[200] px-safe px-3 sm:px-5 md:px-8 pt-10 ${isMobileSplitMode ? 'pb-2' : 'pb-safe pb-3 sm:pb-4 md:pb-5'} bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-all duration-300 pointer-events-none ${showControls ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
                 >
                     <div className="w-full max-w-5xl mx-auto pointer-events-auto flex flex-col gap-1.5 sm:gap-2.5">
-                        {/* Timeline Scrubber */}
+                        {/* Timeline Scrubber (supports real-time touch drag scrubbing on mobile) */}
                         <div className="w-full flex items-center gap-2.5 sm:gap-3 group/timeline">
                             <span className="text-[11px] sm:text-xs font-semibold text-white/85 font-mono tabular-nums min-w-[36px] text-right">
                                 {formatTime(currentTime)}
                             </span>
 
                             <div
-                                className="flex-1 relative cursor-pointer flex items-center h-7 sm:h-8 touch-none"
+                                className="flex-1 relative cursor-pointer flex items-center h-9 sm:h-8 touch-none select-none"
                                 onClick={handleSeek}
+                                onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    isScrubbingRef.current = true;
+                                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+                                    seekByClientX(e.clientX, e.currentTarget);
+                                    resetInactivityTimer();
+                                }}
+                                onPointerMove={(e) => {
+                                    if (!isScrubbingRef.current) return;
+                                    e.stopPropagation();
+                                    seekByClientX(e.clientX, e.currentTarget);
+                                    resetInactivityTimer();
+                                }}
+                                onPointerUp={(e) => {
+                                    if (!isScrubbingRef.current) return;
+                                    e.stopPropagation();
+                                    isScrubbingRef.current = false;
+                                    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (_) {}
+                                }}
+                                onPointerCancel={() => {
+                                    isScrubbingRef.current = false;
+                                }}
                             >
                                 <div className="w-full h-1.5 group-hover/timeline:h-2 bg-white/25 rounded-full overflow-hidden transition-all">
                                     <div
@@ -2915,8 +2978,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                                     />
                                 </div>
                                 <div
-                                    className="absolute w-3.5 h-3.5 bg-white rounded-full shadow-[0_0_8px_rgba(0,0,0,0.6)] ring-2 ring-brand-red/70 top-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-150 md:scale-0 md:group-hover/timeline:scale-100"
-                                    style={{ left: `calc(${Math.min(100, Math.max(0, progress))}% - 7px)` }}
+                                    className="absolute w-4 h-4 sm:w-3.5 sm:h-3.5 bg-white rounded-full shadow-[0_0_8px_rgba(0,0,0,0.6)] ring-2 ring-brand-red/70 top-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-150 md:scale-0 md:group-hover/timeline:scale-100"
+                                    style={{ left: `calc(${Math.min(100, Math.max(0, progress))}% - 8px)` }}
                                 />
                             </div>
 
@@ -3078,16 +3141,81 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                 </div>
             )}
 
+            {/* Bottom-Right Fullscreen Overlay Button for Embed / Drive Players (overlays native iframe fullscreen button) */}
+            {(isDirectIframeEmbed || isDriveVideo) && (
+                <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFullscreen();
+                    }}
+                    className={`absolute bottom-1 right-1 sm:bottom-5 sm:right-5 z-[300] w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#0d0d10]/95 hover:bg-black active:scale-90 border border-white/15 backdrop-blur-md text-white hover:text-brand-red transition-all duration-200 flex items-center justify-center cursor-pointer shadow-lg pointer-events-auto ${showControls ? 'opacity-100' : 'opacity-0 hover:opacity-100 focus-visible:opacity-100'}`}
+                    title={isFullscreen ? "Exit Fullscreen (Esc)" : "Full Screen (F)"}
+                    aria-label="Toggle Fullscreen"
+                >
+                    {isFullscreen ? <Minimize size={17} className="sm:w-[18px] sm:h-[18px]" /> : <Maximize size={17} className="sm:w-[18px] sm:h-[18px]" />}
+                </button>
+            )}
+
+            {/* Unclickable Low-Opacity Corner Watermark Logo (Fades out while controls are visible so it never overlaps buttons) */}
+            <div
+                className={`video-watermark absolute z-[260] pointer-events-none select-none transition-opacity duration-300 drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] ${showControls
+                    ? 'opacity-0'
+                    : isFullscreen
+                        ? 'top-5 right-5 md:top-7 md:right-9 opacity-30'
+                        : 'top-3.5 right-3.5 md:top-5 md:right-7 opacity-25'
+                    }`}
+                aria-hidden="true"
+            >
+                <img
+                    src="/favicon.png"
+                    alt=""
+                    className={`${isFullscreen ? 'w-9 h-9 md:w-12 md:h-12' : 'w-6 h-6 md:w-9 md:h-9'} object-contain pointer-events-none select-none`}
+                    draggable={false}
+                />
+            </div>
+            </div>{/* End Video Viewport Container */}
+
+            {/* Smartphone Portrait YouTube-Style Bottom Feed: Episodes & Seasons (for Series) + Suggested Content */}
+            {isMobileSplitMode && (
+                <MobileWatchFeed
+                    content={content}
+                    allCatalogContent={allCatalogContent}
+                    isTV={isTV}
+                    isTrailer={isTrailer}
+                    dynamicSeasons={dynamicSeasons}
+                    currentSeasonIdx={currentSeasonIdx}
+                    currentEpisodeIdx={currentEpisodeIdx}
+                    currentSeason={currentSeason}
+                    currentEpisode={currentEpisode}
+                    isLoadingSeasons={isLoadingSeasons}
+                    seriesProgress={seriesProgress}
+                    nextEpisodeInfo={nextEpisodeInfo}
+                    onSelectSeason={handleSelectSeason}
+                    onSelectEpisode={handleSelectEpisode}
+                    onPlayNextEpisode={playNextEpisode}
+                    onSelectContent={handleSelectSuggestedContent}
+                    onToggleFullscreen={toggleFullscreen}
+                    isAddedToMyList={currentProfile?.myList?.includes(content.id) ?? false}
+                    isLiked={likedContent?.includes(content.id) ?? false}
+                    onToggleMyList={() => toggleWatchlist(content.id)}
+                    onToggleLike={() => toggleLike(content.id)}
+                    onOpenTheatre={handleOpenTheatreFromPlayer}
+                />
+            )}
+
             {/* Unified Responsive Settings Sheet (Native / Direct / YouTube players) */}
             {showSettingsMenu && !isDriveVideo && !isDirectIframeEmbed && (
                 <div
-                    className="fixed inset-0 z-[500] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+                    className="fixed inset-0 z-[500] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
                     onClick={() => setShowSettingsMenu(false)}
                 >
                     <div
-                        className="bg-[#111216] border border-white/15 rounded-2xl sm:rounded-3xl w-full max-w-md max-h-[82vh] flex flex-col overflow-hidden shadow-[0_25px_80px_rgba(0,0,0,0.95)] ring-1 ring-white/10 animate-in zoom-in-95 duration-150"
+                        className="bg-[#111216] border border-white/15 rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[84dvh] flex flex-col overflow-hidden shadow-[0_25px_80px_rgba(0,0,0,0.95)] ring-1 ring-white/10 pb-safe animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
                         onClick={(e) => e.stopPropagation()}
                     >
+                        <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 shrink-0" />
                         {/* Header + Tabs */}
                         <div className="px-4 pt-3.5 pb-2.5 border-b border-white/10 bg-white/[0.03] shrink-0">
                             <div className="flex items-center justify-between mb-3">
@@ -3307,7 +3435,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                 <div
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
-                    className="fixed bottom-5 right-4 sm:bottom-8 sm:right-6 z-[360] w-[calc(100vw-2rem)] max-w-sm bg-[#111114]/95 backdrop-blur-2xl border border-white/15 rounded-2xl p-4 shadow-[0_20px_60px_rgba(0,0,0,0.9)] ring-1 ring-white/10 animate-in fade-in slide-in-from-bottom-4 duration-200"
+                    className="fixed bottom-5 right-4 sm:bottom-8 sm:right-6 z-[360] mb-safe w-[calc(100vw-2rem)] max-w-sm bg-[#111114]/95 backdrop-blur-2xl border border-white/15 rounded-2xl p-4 shadow-[0_20px_60px_rgba(0,0,0,0.9)] ring-1 ring-white/10 animate-in fade-in slide-in-from-bottom-4 duration-200"
                 >
                     <div className="flex items-center justify-between gap-2 mb-2.5">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -3366,16 +3494,17 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                 </div>
             )}
 
-            {/* Season & Episodes Popup Modal */}
+            {/* Season & Episodes Popup Modal (Bottom Sheet on Mobile) */}
             {showEpisodesMenu && isTV && (
                 <div
-                    className="fixed inset-0 z-[500] bg-black/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+                    className="fixed inset-0 z-[500] bg-black/85 backdrop-blur-xl flex items-end sm:items-center justify-center p-0 sm:p-6 animate-in fade-in duration-200"
                     onClick={() => setShowEpisodesMenu(false)}
                 >
                     <div
-                        className="bg-[#111215] border border-white/15 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-[0_25px_80px_rgba(0,0,0,0.95)] ring-1 ring-white/10 animate-in zoom-in-95 duration-200"
+                        className="bg-[#111215] border border-white/15 rounded-t-3xl sm:rounded-3xl w-full max-w-2xl max-h-[88dvh] sm:max-h-[85vh] flex flex-col overflow-hidden shadow-[0_25px_80px_rgba(0,0,0,0.95)] ring-1 ring-white/10 pb-safe animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200"
                         onClick={(e) => e.stopPropagation()}
                     >
+                        <div className="sm:hidden w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 shrink-0" />
                         {/* Modal Header */}
                         <div className="p-5 md:p-6 border-b border-white/10 bg-white/[0.03] flex justify-between items-center shrink-0">
                             <div>
@@ -3427,7 +3556,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                         )}
 
                         {/* Episodes List */}
-                        <div className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-6 space-y-2.5">
+                        <div className="flex-1 overflow-y-auto overscroll-contain custom-scrollbar p-4 md:p-6 space-y-2.5">
                             {currentSeason?.episodes.map((ep, idx) => {
                                 const isCurrent = currentEpisodeIdx === idx;
                                 const watched = isEpisodeWatched(seriesProgress, currentSeason.seasonNumber, ep.episodeNumber);
@@ -3534,24 +3663,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose }) => {
                     </div>
                 </div>
             )}
-
-            {/* Unclickable Low-Opacity Corner Watermark Logo (Fades out while controls are visible so it never overlaps buttons) */}
-            <div
-                className={`video-watermark absolute z-[260] pointer-events-none select-none transition-opacity duration-300 drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] ${showControls
-                    ? 'opacity-0'
-                    : isFullscreen
-                        ? 'top-5 right-5 md:top-7 md:right-9 opacity-30'
-                        : 'top-3.5 right-3.5 md:top-5 md:right-7 opacity-25'
-                    }`}
-                aria-hidden="true"
-            >
-                <img
-                    src="/favicon.png"
-                    alt=""
-                    className={`${isFullscreen ? 'w-9 h-9 md:w-12 md:h-12' : 'w-6 h-6 md:w-9 md:h-9'} object-contain pointer-events-none select-none`}
-                    draggable={false}
-                />
-            </div>
         </div>
     );
 };

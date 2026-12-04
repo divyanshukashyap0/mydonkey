@@ -130,6 +130,10 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
     const mobileScrollRef = useRef<HTMLDivElement>(null);
     const desktopScrollRef = useRef<HTMLDivElement>(null);
 
+    // Mobile swipe-down-to-close when scrolled to top
+    const [mobileDragY, setMobileDragY] = useState(0);
+    const swipeStartRef = useRef<{ x: number; y: number; canPull: boolean } | null>(null);
+
     // Fullscreen state management
     const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
 
@@ -323,13 +327,16 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
     };
 
     return (
-        <div className="fixed inset-0 z-[200] w-full h-full bg-[#121212] flex flex-col overflow-hidden animate-in fade-in duration-300">
+        <div
+            className="fixed inset-0 z-[200] w-full h-full bg-[#121212] flex flex-col overflow-hidden animate-in fade-in duration-200 transition-transform"
+            style={mobileDragY > 0 ? { transform: `translate3d(0, ${mobileDragY}px, 0)`, transition: 'none' } : undefined}
+        >
 
             {/* Top Navigation Bar: Back, Fullscreen Toggle, & Close */}
-            <div className="absolute top-4 left-4 right-4 md:top-6 md:left-8 md:right-8 z-[70] flex items-center justify-between pointer-events-none">
+            <div className="absolute top-4 left-4 right-4 md:top-6 md:left-8 md:right-8 z-[70] pt-safe flex items-center justify-between pointer-events-none">
                 <button
                     onClick={handleClose}
-                    className="pointer-events-auto flex items-center gap-2 bg-black/60 hover:bg-black/85 backdrop-blur-md px-4 py-2.5 rounded-full text-white font-semibold text-sm transition-all border border-white/15 hover:border-white/35 shadow-2xl active:scale-95 group"
+                    className="pointer-events-auto flex items-center gap-2 bg-black/65 hover:bg-black/85 backdrop-blur-md px-4 py-2.5 rounded-full text-white font-semibold text-sm transition-all border border-white/15 hover:border-white/35 shadow-2xl active:scale-90 group cursor-pointer"
                     title="Go Back"
                 >
                     <ArrowLeft size={18} className="group-hover:-translate-x-0.5 transition-transform" />
@@ -339,14 +346,14 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                 <div className="pointer-events-auto flex items-center gap-2.5">
                     <button
                         onClick={toggleFullscreen}
-                        className="bg-black/60 hover:bg-black/85 backdrop-blur-md p-2.5 rounded-full text-white border border-white/15 hover:border-white/35 shadow-2xl transition active:scale-95"
+                        className="hidden md:inline-flex bg-black/60 hover:bg-black/85 backdrop-blur-md p-2.5 rounded-full text-white border border-white/15 hover:border-white/35 shadow-2xl transition active:scale-95 cursor-pointer"
                         title={isBrowserFullscreen ? "Exit Fullscreen (F11)" : "Fullscreen (F11)"}
                     >
                         {isBrowserFullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
                     </button>
                     <button
                         onClick={handleClose}
-                        className="bg-black/60 hover:bg-black/85 backdrop-blur-md p-2.5 rounded-full text-white border border-white/15 hover:border-white/35 shadow-2xl transition active:scale-95"
+                        className="bg-black/65 hover:bg-black/85 backdrop-blur-md p-2.5 rounded-full text-white border border-white/15 hover:border-white/35 shadow-2xl transition active:scale-90 cursor-pointer"
                         title="Close"
                     >
                         <X size={18} />
@@ -364,11 +371,11 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                             <source media="(min-width: 768px)" srcSet={content.backdrop_path || content.poster_path} />
                         )}
                         <img
-                            src={content.poster_path || content.backdrop_path || '/logo.png'}
-                            className={`w-full h-full ${(content.poster_path || content.backdrop_path) ? 'object-cover object-top' : 'object-contain p-12 bg-black/80'}`}
+                            src={content.poster_path_mobile || content.poster_path || content.backdrop_path || '/logo.png'}
+                            className={`w-full h-full ${(content.poster_path_mobile || content.poster_path || content.backdrop_path) ? 'object-cover object-top' : 'object-contain p-12 bg-black/80'}`}
                             alt={content.title}
                             decoding="async"
-                            loading="lazy"
+                            loading="eager"
                             width={1280}
                             height={720}
                             style={{ aspectRatio: '16/9' }}
@@ -387,9 +394,40 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                 </div>
 
                 {/* --- Mobile: Full Screen Layout (Single Frame) --- */}
-                <div ref={mobileScrollRef} className="md:hidden relative z-10 h-full w-full flex flex-col overflow-y-auto no-scrollbar scroll-smooth bg-transparent">
+                <div
+                    ref={mobileScrollRef}
+                    onTouchStart={(e) => {
+                        const scrollTop = mobileScrollRef.current?.scrollTop ?? 0;
+                        const t = e.touches[0];
+                        swipeStartRef.current = { x: t.clientX, y: t.clientY, canPull: scrollTop <= 2 };
+                    }}
+                    onTouchMove={(e) => {
+                        if (!swipeStartRef.current || !swipeStartRef.current.canPull) return;
+                        const t = e.touches[0];
+                        const dy = t.clientY - swipeStartRef.current.y;
+                        const dx = t.clientX - swipeStartRef.current.x;
+                        if (dy > 14 && dy > Math.abs(dx) * 1.25 && (mobileScrollRef.current?.scrollTop ?? 0) <= 2) {
+                            setMobileDragY(Math.min(180, dy * 0.55));
+                        }
+                    }}
+                    onTouchEnd={() => {
+                        if (mobileDragY > 85) {
+                            setMobileDragY(0);
+                            swipeStartRef.current = null;
+                            handleClose();
+                            return;
+                        }
+                        setMobileDragY(0);
+                        swipeStartRef.current = null;
+                    }}
+                    onTouchCancel={() => {
+                        setMobileDragY(0);
+                        swipeStartRef.current = null;
+                    }}
+                    className="md:hidden relative z-10 h-full w-full flex flex-col overflow-y-auto overscroll-contain no-scrollbar bg-transparent pb-safe"
+                >
                     {/* Content Overlay - Anchored to Bottom */}
-                    <div className="relative z-10 mt-[34vh] p-5 pb-12 flex flex-col gap-4 bg-transparent">
+                    <div className="relative z-10 mt-[32vh] p-5 pb-20 flex flex-col gap-4 bg-transparent">
                         {/* Title & Metadata */}
                         <div>
                             <h1 className="text-3xl font-black mb-2 text-white leading-tight drop-shadow-xl">{content.title}</h1>
@@ -541,7 +579,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
 
                         {/* Related Content (Mobile) */}
                         {relatedContent.length > 0 && (
-                            <div className="mt-4 pt-4 border-t border-white/10">
+                            <div className="mt-4 pt-4 border-t border-white/10 -mx-5">
                                 <ContentRail
                                     title="More Like This"
                                     items={relatedContent}

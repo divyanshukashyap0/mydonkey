@@ -60,6 +60,15 @@ import { FALLBACK_CATALOG, FALLBACK_SECTIONS, fetchDynamicFallbackContent, build
 import { isIndianOrMarvelContent } from '../services/recommendationService';
 import { bulkSaveContentTitles, saveContentTitle } from '../utils/titleManager';
 
+// Resolve the user's Google account profile photo from Firebase Auth user (upscaled to s256 for sharp rendering)
+const getGoogleProfilePhoto = (user: FirebaseUser | null | undefined): string => {
+    if (!user) return '';
+    const googleProvider = user.providerData?.find(p => p.providerId === 'google.com');
+    const rawUrl = googleProvider?.photoURL || (googleProvider ? user.photoURL : '') || '';
+    if (!rawUrl) return '';
+    return rawUrl.replace(/=s\d+-c$/, '=s256-c');
+};
+
 interface StoreContextType {
     isAuthenticated: boolean;
     isLoading: boolean;
@@ -528,6 +537,12 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                     // This ensures that even if DB fetch is slow/times out, we show ProfileSelection (loading) instead of Login
 
                     const isGuest = firebaseUser.isAnonymous;
+                    const isGoogleAuth = Boolean(firebaseUser.providerData?.some(p => p.providerId === 'google.com'));
+                    const googlePhotoUrl = isGoogleAuth ? getGoogleProfilePhoto(firebaseUser) : '';
+                    const enforceGoogleAvatar = isGoogleAuth && (() => {
+                        try { return sessionStorage.getItem('mydonkey_google_avatar_enforce') === '1'; } catch { return false; }
+                    })();
+                    const defaultAvatarForUser = (isGoogleAuth && googlePhotoUrl) ? googlePhotoUrl : '/Mydonkey%20user.jpg';
                     const userEmail = isGuest ? `guest-${firebaseUser.uid.substring(0, 6)}@guest.local` : (firebaseUser.email || '');
 
                     // Check for Permanent Admin
@@ -548,20 +563,25 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                     setIsAuthenticated(true);
 
                     // Optimistic profile: Ensure a profile is active immediately so ProfileSelection or Logged-out state never flashes
-                    if (!currentProfile) {
+                    if (!currentProfile || enforceGoogleAvatar) {
                         try {
-                            const cachedProf = localStorage.getItem('cachedProfile');
-                            if (cachedProf) {
-                                setCurrentProfile(JSON.parse(cachedProf));
+                            const cachedProfRaw = localStorage.getItem('cachedProfile');
+                            if (cachedProfRaw && !enforceGoogleAvatar) {
+                                const parsed = JSON.parse(cachedProfRaw);
+                                if (isGoogleAuth && googlePhotoUrl && (!parsed.avatarUrl || parsed.avatarUrl === '/Mydonkey%20user.jpg')) {
+                                    parsed.avatarUrl = googlePhotoUrl;
+                                }
+                                setCurrentProfile(parsed);
                             } else {
+                                const existingCached = cachedProfRaw ? JSON.parse(cachedProfRaw) : null;
                                 const optimisticProfile: Profile = {
-                                    id: isGuest ? 'guest' : 'main',
-                                    name: isGuest ? 'Guest' : (firebaseUser.displayName || userEmail.split('@')[0] || 'Me'),
+                                    id: existingCached?.id || (isGuest ? 'guest' : 'main'),
+                                    name: existingCached?.name || (isGuest ? 'Guest' : (firebaseUser.displayName || userEmail.split('@')[0] || 'Me')),
                                     avatarUrl: isGuest
                                         ? 'https://upload.wikimedia.org/wikipedia/commons/7/7c/Profile_avatar_placeholder_large.png'
-                                        : '/Mydonkey%20user.jpg',
-                                    isKids: false,
-                                    myList: []
+                                        : defaultAvatarForUser,
+                                    isKids: Boolean(existingCached?.isKids),
+                                    myList: existingCached?.myList || []
                                 };
                                 setAndPersistProfile(optimisticProfile);
                                 setAndPersistUserProfiles([optimisticProfile]);
@@ -598,7 +618,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                             name: isGuest ? 'Guest' : (firebaseUser.displayName || 'Me'),
                             avatarUrl: isGuest
                                 ? 'https://upload.wikimedia.org/wikipedia/commons/7/7c/Profile_avatar_placeholder_large.png'
-                                : '/Mydonkey%20user.jpg',
+                                : defaultAvatarForUser,
                             isKids: false,
                             myList: []
                         };
@@ -676,10 +696,11 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                         lastLoginAt: new Date().toISOString()
                     };
                     setAndPersistUser(fallbackUser);
+                    const fallbackGooglePhoto = getGoogleProfilePhoto(firebaseUser);
                     const fallbackProfile: Profile = {
                         id: 'main',
                         name: firebaseUser.displayName || 'User',
-                        avatarUrl: '/Mydonkey%20user.jpg',
+                        avatarUrl: fallbackGooglePhoto || '/Mydonkey%20user.jpg',
                         isKids: false,
                         myList: []
                     };
@@ -945,7 +966,45 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         });
 
         const unsubProfiles = onSnapshot(collection(db, 'users', fbUser.uid, 'profiles'), (snap) => {
-            const profiles = snap.docs.map(d => ({ id: d.id, ...d.data() } as Profile));
+            const isGoogleAuth = Boolean(fbUser.providerData?.some(p => p.providerId === 'google.com'));
+            const googlePhotoUrl = isGoogleAuth ? getGoogleProfilePhoto(fbUser) : '';
+            const defaultAvatar = googlePhotoUrl || '/Mydonkey%20user.jpg';
+            let enforceGoogleAvatar = false;
+            try {
+                enforceGoogleAvatar = isGoogleAuth && sessionStorage.getItem('mydonkey_google_avatar_enforce') === '1';
+                if (enforceGoogleAvatar) {
+                    sessionStorage.removeItem('mydonkey_google_avatar_enforce');
+                }
+            } catch {}
+
+            let profiles = snap.docs.map(d => ({ id: d.id, ...d.data() } as Profile));
+
+            // If Google login just occurred or Google user still has empty/fallback avatar, use their Google profile photo
+            if (isGoogleAuth && googlePhotoUrl && profiles.length > 0) {
+                const activeId = currentProfile?.id || localStorage.getItem('selectedProfileId');
+                profiles = profiles.map((p, idx) => {
+                    const hasEmptyOrFallback = !p.avatarUrl || p.avatarUrl === '/Mydonkey%20user.jpg';
+                    const shouldApplyGooglePhoto = (enforceGoogleAvatar && (idx === 0 || p.id === activeId)) || hasEmptyOrFallback;
+                    if (shouldApplyGooglePhoto && p.avatarUrl !== googlePhotoUrl) {
+                        updateDoc(doc(db, 'users', fbUser.uid, 'profiles', p.id), { avatarUrl: googlePhotoUrl }).catch(() => {});
+                        return { ...p, avatarUrl: googlePhotoUrl };
+                    }
+                    return p;
+                });
+            }
+
+            if (profiles.length === 0 && !fbUser.isAnonymous) {
+                const defaultProfile: Profile = {
+                    id: 'main',
+                    name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Me',
+                    avatarUrl: defaultAvatar,
+                    isKids: false,
+                    myList: []
+                };
+                setDoc(doc(db, 'users', fbUser.uid, 'profiles', 'main'), defaultProfile).catch(() => {});
+                profiles = [defaultProfile];
+            }
+
             setAndPersistUserProfiles(profiles);
 
             if (currentProfile) {
@@ -968,10 +1027,11 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                 handleQuotaExceededRef.current();
             }
             if (!currentProfile) {
+                const fallbackGooglePhoto = getGoogleProfilePhoto(fbUser);
                 const fallbackProfile: Profile = {
                     id: 'main',
                     name: fbUser.displayName || 'User',
-                    avatarUrl: '/Mydonkey%20user.jpg',
+                    avatarUrl: fallbackGooglePhoto || '/Mydonkey%20user.jpg',
                     isKids: false,
                     myList: []
                 };
@@ -1028,14 +1088,25 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const loginWithGoogle = async () => {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
+        try {
+            sessionStorage.setItem('mydonkey_google_avatar_enforce', '1');
+        } catch {}
 
         try {
-            await signInWithPopup(auth, provider);
+            const cred = await signInWithPopup(auth, provider);
+            const googlePhoto = getGoogleProfilePhoto(cred?.user);
+            if (cred?.user && googlePhoto) {
+                const targetProfileId = localStorage.getItem('selectedProfileId') || 'main';
+                updateDoc(doc(db, 'users', cred.user.uid, 'profiles', targetProfileId), {
+                    avatarUrl: googlePhoto
+                }).catch(() => {});
+            }
         } catch (error: any) {
             console.error("Popup login failed, trying redirect override:", error);
             if (error.code === 'auth/popup-blocked' || error.code === 'auth/cancelled-popup-request') {
                 await signInWithRedirect(auth, provider);
             } else {
+                try { sessionStorage.removeItem('mydonkey_google_avatar_enforce'); } catch {}
                 throw error;
             }
         }

@@ -106,7 +106,7 @@ const ContentRail: React.FC<ContentRailProps> = ({
 
                 <div
                     ref={scrollRef}
-                    className={`flex overflow-x-auto ${size === 'mid' ? 'px-0 gap-2.5 md:gap-3.5' : 'px-4 md:px-12 gap-3 md:gap-4'} no-scrollbar scroll-smooth py-1.5 md:py-2.5`}
+                    className={`flex overflow-x-auto ${size === 'mid' ? 'px-0 gap-2.5 md:gap-3.5' : 'px-4 md:px-12 gap-2.5 sm:gap-3 md:gap-4'} no-scrollbar touch-pan-rail snap-x snap-proximity md:snap-none py-1.5 md:py-2.5`}
                 >
                     {(!items || items.length === 0) ? (
                         <div className="text-gray-500 text-sm italic p-4">No content available.</div>
@@ -120,7 +120,7 @@ const ContentRail: React.FC<ContentRailProps> = ({
                             return (
                                 <div
                                     key={item.id}
-                                    className={`flex-shrink-0 transition-all duration-300 hover:z-20 cursor-pointer select-none relative flex items-end ${
+                                    className={`flex-shrink-0 snap-start transition-transform duration-200 md:hover:z-20 cursor-pointer select-none relative flex items-end active:scale-[0.96] md:active:scale-100 ${
                                         size === 'mid'
                                             ? (showRanking
                                                 ? 'w-36 xs:w-40 sm:w-44 md:w-48'
@@ -161,7 +161,7 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                         </div>
                                     )}
  
-                                    <div className={`relative ${showRanking ? (size === 'mid' ? 'w-24 xs:w-28 sm:w-32 md:w-36' : 'w-36 xs:w-44 sm:w-52 md:w-64') : 'flex-1'} ${layout === 'landscape' ? 'aspect-video' : 'aspect-[2/3]'} group/card rounded-xl overflow-hidden shadow-xl hover:scale-105 transition-transform duration-300 z-20`}>
+                                    <div className={`relative ${showRanking ? (size === 'mid' ? 'w-24 xs:w-28 sm:w-32 md:w-36' : 'w-36 xs:w-44 sm:w-52 md:w-64') : 'flex-1'} ${layout === 'landscape' ? 'aspect-video' : 'aspect-[2/3]'} group/card rounded-xl overflow-hidden shadow-xl md:hover:scale-105 transition-transform duration-300 z-20 bg-zinc-900`}>
                                         {layout === 'landscape' ? (
                                             (item.backdrop_path || item.poster_path || (item as any).bannerUrl || (item as any).posterUrl || (item as any).thumbnailUrl) ? (
                                                 <picture className="w-full h-full block">
@@ -230,8 +230,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                             </div>
                                         )}
 
-                                        {/* Overlay on hover */}
-                                        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/60 to-transparent opacity-0 group-hover/card:opacity-100 transition-all duration-300 flex flex-col justify-end p-4 translate-y-4 group-hover/card:translate-y-0">
+                                        {/* Overlay on hover (desktop only to prevent sticky touch hover on mobile) */}
+                                        <div className="hidden md:flex absolute inset-0 bg-gradient-to-t from-black via-black/60 to-transparent opacity-0 group-hover/card:opacity-100 transition-all duration-300 flex-col justify-end p-4 translate-y-4 group-hover/card:translate-y-0">
                                             <div className="flex items-center gap-2 mb-3">
                                                 {/* Primary Play / Resume Action */}
                                                 <button

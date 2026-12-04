@@ -26,7 +26,8 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
     // Permanent mute: background trailer must never play sound or music
     const isMuted = true;
     const [isPaused, setIsPaused] = useState(false);
-    const [touchStart, setTouchStart] = useState<number | null>(null);
+    const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
+    const [swipeOffset, setSwipeOffset] = useState(0);
     const playerRef = useRef<any>(null);
     const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -211,19 +212,38 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showVideo, currentItem?.youtubeId]);
 
-    // ── Touch swipe ────────────────────────────────────────────────────────
+    // ── Touch swipe (directional lock so vertical page scroll never triggers slide switch) ──
 
     const handleTouchStart = (e: React.TouchEvent) => {
-        setTouchStart(e.touches[0].clientX);
+        const t = e.touches[0];
+        setTouchStart({ x: t.clientX, y: t.clientY });
+        setSwipeOffset(0);
+    };
+
+    const handleTouchMove = (e: React.TouchEvent) => {
+        if (!touchStart || slides.length <= 1) return;
+        const t = e.touches[0];
+        const diffX = t.clientX - touchStart.x;
+        const diffY = t.clientY - touchStart.y;
+        // Only apply subtle live horizontal feedback when gesture is clearly horizontal
+        if (Math.abs(diffX) > 12 && Math.abs(diffX) > Math.abs(diffY) * 1.2) {
+            setSwipeOffset(Math.max(-60, Math.min(60, diffX * 0.35)));
+        }
     };
 
     const handleTouchEnd = (e: React.TouchEvent) => {
-        if (touchStart === null) return;
-        const diff = touchStart - e.changedTouches[0].clientX;
-        if (Math.abs(diff) > 50) {
-            diff > 0 ? goNext() : goPrev();
+        if (!touchStart) return;
+        const t = e.changedTouches[0];
+        const diffX = touchStart.x - t.clientX;
+        const diffY = touchStart.y - t.clientY;
+        if (slides.length > 1 && Math.abs(diffX) > 42 && Math.abs(diffX) > Math.abs(diffY) * 1.25) {
+            if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                navigator.vibrate(8);
+            }
+            diffX > 0 ? goNext() : goPrev();
         }
         setTouchStart(null);
+        setSwipeOffset(0);
     };
 
     // ── Mute toggle ────────────────────────────────────────────────────────
@@ -243,11 +263,13 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
 
     return (
         <div
-            className="relative w-full overflow-hidden group bg-cinema-black h-[70vh] lg:h-[85vh] select-none"
+            className="relative w-full overflow-hidden group bg-cinema-black h-[64dvh] min-h-[430px] max-h-[600px] md:h-[75vh] md:max-h-none lg:h-[85vh] select-none touch-pan-y"
             onMouseEnter={() => setIsPaused(true)}
             onMouseLeave={() => setIsPaused(false)}
             onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
+            onTouchCancel={() => { setTouchStart(null); setSwipeOffset(0); }}
         >
             {/* ── Slides (stacked, cross-fade) ─────────────────────────── */}
             {slides.map((slide, idx) => {
@@ -310,9 +332,12 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
             <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-cinema-black to-transparent z-30" />
 
             {/* ── Content overlay ───────────────────────────────────────── */}
-            <div className="absolute bottom-0 left-0 right-0 z-40 px-6 md:px-12 lg:px-16 pb-6 md:pb-12 pointer-events-none">
+            <div
+                className="absolute bottom-0 left-0 right-0 z-40 px-5 sm:px-6 md:px-12 lg:px-16 pb-8 md:pb-12 pointer-events-none transition-transform duration-150 ease-out"
+                style={swipeOffset ? { transform: `translate3d(${swipeOffset}px, 0, 0)` } : undefined}
+            >
                 <div className="max-w-4xl flex items-end justify-between">
-                    <div className={`max-w-2xl space-y-4 pointer-events-auto transition-opacity duration-700 ${videoPlaying ? 'opacity-50 group-hover:opacity-100' : 'opacity-100'}`}>
+                    <div className={`max-w-2xl space-y-3 md:space-y-4 pointer-events-auto transition-opacity duration-700 ${videoPlaying ? 'opacity-50 group-hover:opacity-100' : 'opacity-100'}`}>
                         {isOriginal && (
                             <div className="flex items-center gap-2 animate-in fade-in slide-in-from-left duration-700">
                                 <img src="/logo.png" className="h-5 w-auto object-contain" alt="Logo" />
@@ -381,23 +406,6 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
                         <ChevronRight size={22} />
                     </button>
                 </>
-            )}
-
-            {/* ── Dot indicators ────────────────────────────────────────── */}
-            {slides.length > 1 && (
-                <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-50 flex gap-2 items-center bg-black/40 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 shadow-lg">
-                    {slides.map((_, idx) => (
-                        <button
-                            key={idx}
-                            onClick={() => goTo(idx)}
-                            aria-label={`Go to slide ${idx + 1}`}
-                            className={`rounded-full transition-all duration-300 cursor-pointer ${idx === activeIdx
-                                ? 'w-8 h-2.5 bg-brand-red shadow-[0_0_8px_rgba(229,9,20,0.8)]'
-                                : 'w-2.5 h-2.5 bg-white/40 hover:bg-white/90 hover:scale-125'
-                            }`}
-                        />
-                    ))}
-                </div>
             )}
 
             {/* ── Progress bar ──────────────────────────────────────────── */}

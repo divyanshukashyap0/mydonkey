@@ -434,11 +434,11 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
     };
 
     return (
-        <div className="pt-24 px-4 md:px-12 pb-12 min-h-screen relative">
+        <div className="pt-20 sm:pt-24 px-4 md:px-12 pb-24 md:pb-12 min-h-screen relative">
             <div className="max-w-6xl mx-auto">
-                <div className="relative mb-12">
+                <div className="relative mb-8 sm:mb-12">
                     <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                        <Search className="h-6 w-6 text-gray-400" />
+                        <Search className="h-5 w-5 sm:h-6 sm:w-6 text-gray-400" />
                     </div>
                     <input
                         id="search-input"
@@ -447,7 +447,7 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
                         autoCorrect="off"
                         spellCheck="false"
                         aria-label="Search movies, TV shows, and anime"
-                        className="block w-full pl-14 pr-12 py-5 bg-zinc-900/90 hover:bg-zinc-900 border border-white/20 hover:border-white/35 rounded-2xl focus:ring-2 focus:ring-brand-red/50 focus:border-brand-red text-white placeholder-gray-400 text-xl font-medium transition-all shadow-xl"
+                        className="block w-full pl-12 sm:pl-14 pr-12 py-3.5 sm:py-5 bg-zinc-900/90 hover:bg-zinc-900 border border-white/20 hover:border-white/35 rounded-2xl focus:ring-2 focus:ring-brand-red/50 focus:border-brand-red text-white placeholder-gray-400 text-base sm:text-xl font-medium transition-all shadow-xl"
                         placeholder="Search for movies, TV shows..."
                         value={searchQuery}
                         onChange={(e) => handleQueryChange(e.target.value)}
@@ -520,26 +520,27 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
 
                                 return (
                                     <>
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-9 gap-4">
+                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-9 gap-3 sm:gap-4">
                                             {visibleResults.map((item, idx) => (
-                                                <div key={item.id || idx} onClick={() => handleResultClick(item)} className="cursor-pointer transition-transform hover:scale-105 relative aspect-[2/3] group rounded-xl overflow-hidden bg-gray-900 border border-white/5 shadow-lg hover:shadow-brand-red/20 hover:border-brand-red/50">
+                                                <div key={item.id || idx} onClick={() => handleResultClick(item)} className="cursor-pointer transition-transform duration-200 md:hover:scale-105 active:scale-[0.96] relative aspect-[2/3] group rounded-xl overflow-hidden bg-gray-900 border border-white/10 shadow-lg md:hover:shadow-brand-red/20 md:hover:border-brand-red/50 select-none">
                                                     <img
                                                         src={item.poster_path || '/logo.png'}
-                                                        className={`w-full h-full ${item.poster_path ? 'object-cover' : 'object-contain p-4 bg-gray-900'} transition-transform duration-500 group-hover:scale-110`}
+                                                        className={`w-full h-full ${item.poster_path ? 'object-cover' : 'object-contain p-4 bg-gray-900'} transition-transform duration-500 md:group-hover:scale-110`}
                                                         loading="lazy"
+                                                        decoding="async"
                                                         alt={item.title}
                                                         onError={(e) => {
                                                             const t = e.currentTarget;
                                                             if (!t.src.endsWith('/logo.png')) {
                                                                 t.src = '/logo.png';
-                                                                t.className = "w-full h-full object-contain p-4 bg-gray-900 transition-transform duration-500 group-hover:scale-110";
+                                                                t.className = "w-full h-full object-contain p-4 bg-gray-900 transition-transform duration-500 md:group-hover:scale-110";
                                                             }
                                                         }}
                                                     />
-                                                    <div className="absolute inset-0 flex flex-col justify-end p-3 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                                                        <p className="text-white text-sm font-bold leading-tight drop-shadow-md">{item.title}</p>
-                                                        <div className="flex items-center gap-2 mt-1">
-                                                            <span className="text-[10px] text-white bg-brand-red px-1.5 py-0.5 rounded uppercase font-bold">{item.type}</span>
+                                                    <div className="absolute inset-0 flex flex-col justify-end p-2.5 sm:p-3 bg-gradient-to-t from-black/95 via-black/35 to-transparent opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity duration-300">
+                                                        <p className="text-white text-xs sm:text-sm font-bold leading-tight drop-shadow-md line-clamp-2">{item.title}</p>
+                                                        <div className="flex items-center gap-1.5 mt-1">
+                                                            <span className="text-[9px] sm:text-[10px] text-white bg-brand-red px-1.5 py-0.5 rounded uppercase font-bold">{item.type}</span>
                                                             <span className="text-[10px] text-gray-300 drop-shadow">{item.release_date?.split('-')[0]}</span>
                                                         </div>
                                                     </div>

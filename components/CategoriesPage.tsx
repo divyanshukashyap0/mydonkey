@@ -552,7 +552,7 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
     };
 
     return (
-        <div className="relative min-h-screen bg-[#0e0e11] text-white pt-16 pb-16 md:pt-20 md:pb-20 selection:bg-brand-red selection:text-white">
+        <div className="relative min-h-screen bg-[#0e0e11] text-white pt-16 pb-24 md:pt-20 md:pb-20 selection:bg-brand-red selection:text-white">
             
             {/* Top Poster Collage Backdrop Overlay */}
             <div className="absolute top-0 left-0 right-0 h-64 md:h-80 overflow-hidden pointer-events-none z-0 select-none opacity-20">
@@ -620,7 +620,7 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
 
                 {/* 3. BIG OPTIONS: Side-by-side or touch swipe cards */}
                 <div className="mb-5 md:mb-6">
-                    <div className="flex overflow-x-auto gap-3 pb-1 no-scrollbar snap-x snap-mandatory md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
+                    <div className="flex overflow-x-auto gap-3 pb-1 no-scrollbar touch-pan-rail snap-x snap-mandatory md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
                         
                         {/* Indian Content Card */}
                         <div
@@ -782,7 +782,7 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
                     </div>
 
                     <div className="p-2 rounded-2xl bg-[#161619] border border-white/10 shadow-lg">
-                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-rail py-0.5">
                             {activeSubcategories.map(sub => {
                                 const isSelected = subRegion === sub.id;
 
@@ -1021,13 +1021,13 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
 
                         {/* Search Input */}
                         <div className="relative flex-1 max-w-md">
-                            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                             <input
                                 type="text"
                                 value={searchFilter}
                                 onChange={e => { setSearchFilter(e.target.value); setCurrentPage(1); }}
                                 placeholder={`Search ${region === 'indian' ? 'Indian' : 'Global'} ${activeCategory.name === 'All Genres' ? 'titles' : activeCategory.name}...`}
-                                className="w-full bg-black/50 border border-white/10 rounded-lg pl-8 pr-3 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#e50914] transition"
+                                className="w-full bg-black/50 border border-white/10 rounded-lg pl-9 pr-3 py-2 sm:py-1.5 text-base sm:text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#e50914] transition"
                             />
                         </div>
 
@@ -1037,7 +1037,7 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
                             <select
                                 value={sortBy}
                                 onChange={e => { setSortBy(e.target.value as any); setCurrentPage(1); }}
-                                className="bg-black/60 border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-[#e50914] cursor-pointer"
+                                className="bg-black/60 border border-white/10 rounded-lg px-2.5 py-2 sm:py-1.5 text-sm sm:text-xs text-white focus:outline-none focus:border-[#e50914] cursor-pointer"
                             >
                                 <option value="popular">Most Popular</option>
                                 <option value="rating">Highest Rated</option>
@@ -1075,20 +1075,21 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
                                         <div
                                             key={item.id}
                                             onClick={() => handleCardClick(item)}
-                                            className="group relative rounded-xl overflow-hidden bg-[#161619] border border-white/10 hover:border-white/30 transition-all duration-200 hover:scale-[1.02] hover:shadow-2xl flex flex-col cursor-pointer"
+                                            className="group relative rounded-xl overflow-hidden bg-[#161619] border border-white/10 md:hover:border-white/30 transition-transform duration-200 md:hover:scale-[1.02] active:scale-[0.96] md:hover:shadow-2xl flex flex-col cursor-pointer select-none"
                                         >
                                             {/* Poster Image */}
                                             <div className="relative aspect-[2/3] w-full overflow-hidden bg-black/60">
                                                 <img
-                                                    src={item.poster_path || '/logo.png'}
+                                                    src={item.poster_path_mobile || item.poster_path || '/logo.png'}
                                                     alt={item.title}
                                                     loading="lazy"
-                                                    className={`w-full h-full ${item.poster_path ? 'object-cover' : 'object-contain p-4 bg-black/60'} transition-transform duration-300 group-hover:scale-105`}
+                                                    decoding="async"
+                                                    className={`w-full h-full ${(item.poster_path_mobile || item.poster_path) ? 'object-cover' : 'object-contain p-4 bg-black/60'} transition-transform duration-300 md:group-hover:scale-105`}
                                                     onError={(e) => {
                                                         const t = e.currentTarget;
                                                         if (!t.src.endsWith('/logo.png')) {
                                                             t.src = '/logo.png';
-                                                            t.className = "w-full h-full object-contain p-4 bg-black/60 transition-transform duration-300 group-hover:scale-105";
+                                                            t.className = "w-full h-full object-contain p-4 bg-black/60 transition-transform duration-300 md:group-hover:scale-105";
                                                         }
                                                     }}
                                                 />
@@ -1106,8 +1107,8 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
                                                     {item.type === 'tv' ? 'Series' : 'Movie'}
                                                 </div>
 
-                                                {/* Hover Play Overlay */}
-                                                <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center gap-1.5">
+                                                {/* Hover Play Overlay (desktop only) */}
+                                                <div className="hidden md:flex absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-200 items-center justify-center gap-1.5">
                                                     <button
                                                         onClick={(e) => {
                                                             e.stopPropagation();

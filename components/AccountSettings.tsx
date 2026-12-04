@@ -508,8 +508,15 @@ const AccountSettings = ({ setActiveTab: _setActiveTab }: { setActiveTab: (tab: 
                                             <div className="relative group shrink-0">
                                                 <img
                                                     src={avatarSrc}
+                                                    referrerPolicy="no-referrer"
                                                     alt={displayName}
                                                     className="w-16 h-16 rounded-full object-cover border border-white/15 bg-zinc-900"
+                                                    onError={(e) => {
+                                                        const t = e.currentTarget;
+                                                        if (!t.src.endsWith('/Mydonkey%20user.jpg')) {
+                                                            t.src = '/Mydonkey%20user.jpg';
+                                                        }
+                                                    }}
                                                 />
                                                 <button
                                                     type="button"

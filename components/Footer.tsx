@@ -44,7 +44,7 @@ const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
   ];
 
   return (
-    <footer className="bg-black text-gray-400 py-12 md:py-16 px-6 md:px-12 border-t border-white/10 text-sm mt-12 relative z-20">
+    <footer className="bg-black text-gray-400 pt-12 pb-24 md:py-16 px-6 md:px-12 border-t border-white/10 text-sm mt-12 relative z-20">
       <div className="max-w-7xl mx-auto">
         <div className="flex gap-6 mb-8">
           {settings.facebookUrl && (

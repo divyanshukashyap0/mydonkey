@@ -34,7 +34,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
     const navigate = useNavigate();
     const location = useLocation();
 
-    const activeAvatarUrl = currentProfile?.avatarUrl || userProfiles?.[0]?.avatarUrl || '';
+    const activeAvatarUrl = currentProfile?.avatarUrl || userProfiles?.[0]?.avatarUrl || '/Mydonkey%20user.jpg';
     const activeProfileName = currentProfile?.name || userProfiles?.[0]?.name || currentUser?.name || 'Account';
     const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -44,11 +44,21 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
 
     useEffect(() => {
         const handleScroll = () => {
-            setIsScrolled(window.scrollY > 0);
+            setIsScrolled(window.scrollY > 10);
         };
-        window.addEventListener('scroll', handleScroll);
+        window.addEventListener('scroll', handleScroll, { passive: true });
         return () => window.removeEventListener('scroll', handleScroll);
     }, []);
+
+    // Lock body scroll while mobile drawer is open
+    useEffect(() => {
+        if (!isMobileMenuOpen) return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.body.style.overflow = prevOverflow;
+        };
+    }, [isMobileMenuOpen]);
 
     // Clean up debounce timer on unmount
     useEffect(() => {
@@ -59,9 +69,10 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
         };
     }, []);
 
-    // Close dropdown on route change
+    // Close dropdown & drawer on route change
     useEffect(() => {
         setIsDropdownOpen(false);
+        setMobileMenuOpen(false);
     }, [location.pathname]);
 
     // --- Click Outside to Close ---
@@ -285,7 +296,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
     return (
         <nav
             style={{ top: 0 }}
-            className={`fixed top-0 left-0 right-0 z-[100] transition-all duration-700 ${isScrolled ? 'bg-black/95 shadow-lg' : 'bg-gradient-to-b from-black/95 via-black/50 to-transparent'}`}
+            className={`fixed top-0 left-0 right-0 z-[100] pt-safe px-safe transition-all duration-300 ${isScrolled ? 'bg-black/85 backdrop-blur-xl border-b border-white/[0.06] shadow-lg' : 'bg-gradient-to-b from-black/95 via-black/50 to-transparent'}`}
         >
             {settings?.announcementBanner?.trim() && (
                 <aside aria-label="Site announcement" className="w-full bg-gradient-to-r from-red-700 via-brand-red to-red-700 text-white text-xs font-semibold py-2.5 px-4 text-center tracking-wide flex items-center justify-center gap-2 border-b border-red-500/30 shadow-md">
@@ -412,7 +423,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
 
                         {/* Dropdown Results Panel */}
                         {isDropdownOpen && searchQuery.trim().length > 0 && (
-                            <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full mt-2 sm:w-[420px] md:w-[460px] bg-[#0e0e0e]/95 backdrop-blur-2xl border border-white/15 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.95),0_0_30px_rgba(229,9,20,0.2)] overflow-hidden z-[300] animate-in fade-in slide-in-from-top-2 duration-200">
+                            <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full mt-2 sm:w-[420px] md:w-[460px] bg-[#0e0e0e]/95 backdrop-blur-2xl border border-white/15 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.95),0_0_30px_rgba(229,9,20,0.2)] overflow-hidden z-[300] animate-in fade-in slide-in-from-top-2 duration-200 overscroll-contain">
                                 {/* Header */}
                                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 bg-white/5">
                                     <span className="text-xs font-semibold text-gray-300">
@@ -421,7 +432,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                     <button
                                         type="button"
                                         onClick={() => setIsDropdownOpen(false)}
-                                        className="text-gray-400 hover:text-white p-1 rounded-md hover:bg-white/10 transition"
+                                        className="text-gray-400 hover:text-white p-1.5 rounded-md hover:bg-white/10 transition active:scale-90"
                                         aria-label="Close dropdown"
                                     >
                                         <X size={14} />
@@ -429,7 +440,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                 </div>
 
                                 {/* Results List */}
-                                <div className="max-h-[60vh] sm:max-h-[380px] overflow-y-auto p-2 space-y-1 divide-y divide-white/5 custom-scrollbar">
+                                <div className="max-h-[65dvh] sm:max-h-[380px] overflow-y-auto overscroll-contain p-2 space-y-1 divide-y divide-white/5 custom-scrollbar">
                                     {isSearching && searchResults.length === 0 ? (
                                         <div className="py-10 flex flex-col items-center justify-center text-gray-400 gap-2">
                                             <Loader2 size={24} className="animate-spin text-brand-red" />
@@ -534,6 +545,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                         {activeAvatarUrl && !avatarFailed ? (
                                             <img
                                                 src={activeAvatarUrl}
+                                                referrerPolicy="no-referrer"
                                                 className="w-full h-full object-cover"
                                                 alt={activeProfileName}
                                                 onError={() => setAvatarFailed(true)}
@@ -562,6 +574,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                                 {activeAvatarUrl && !avatarFailed ? (
                                                     <img
                                                         src={activeAvatarUrl}
+                                                        referrerPolicy="no-referrer"
                                                         alt={activeProfileName}
                                                         className="w-full h-full object-cover"
                                                         onError={() => setAvatarFailed(true)}
@@ -605,8 +618,12 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                         </button>
                     )}
 
-                    <button onClick={() => setMobileMenuOpen(true)} className="lg:hidden text-white p-1 shrink-0" aria-label="Open mobile menu">
-                        <Menu size={24} />
+                    <button
+                        onClick={() => setMobileMenuOpen(true)}
+                        className="lg:hidden text-white p-2 -mr-1 rounded-full hover:bg-white/10 active:scale-90 transition shrink-0"
+                        aria-label="Open mobile menu"
+                    >
+                        <Menu size={22} />
                     </button>
                 </div>
             </div>
@@ -614,24 +631,24 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
             {/* Mobile Sidebar Navigation */}
             {
                 isMobileMenuOpen && (
-                    <div className="fixed inset-0 z-[200] lg:hidden animate-in slide-in-from-right duration-300">
-                        <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
-                        <div className="absolute right-0 top-0 bottom-0 w-[85%] max-w-sm bg-black border-l border-white/10 p-6 flex flex-col shadow-2xl overflow-y-auto">
-                            <div className="flex justify-between items-center mb-10">
+                    <div className="fixed inset-0 z-[200] lg:hidden animate-in fade-in duration-200">
+                        <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
+                        <div className="absolute right-0 top-0 bottom-0 w-[84%] max-w-sm bg-[#09090d]/95 backdrop-blur-2xl border-l border-white/10 px-6 pt-safe pb-safe flex flex-col shadow-2xl overflow-y-auto overscroll-contain animate-in slide-in-from-right duration-250">
+                            <div className="flex justify-between items-center py-5 mb-4 border-b border-white/10">
                                 <span className="font-black text-brand-red text-2xl tracking-tighter">MY DONKEY</span>
                                 <button
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         setMobileMenuOpen(false);
                                     }}
-                                    className="text-gray-400 hover:text-white p-2 -mr-2 transition-colors duration-200"
+                                    className="text-gray-400 hover:text-white p-2 -mr-2 rounded-full hover:bg-white/10 active:scale-90 transition"
                                     aria-label="Close menu"
                                 >
-                                    <X size={32} />
+                                    <X size={26} />
                                 </button>
                             </div>
 
-                            <div className="flex-1 space-y-2">
+                            <div className="flex-1 space-y-1.5 py-2">
                                 {[
                                     { id: 'home', label: 'Home' },
                                     { id: 'movies', label: 'Movies' },
@@ -640,36 +657,38 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                     { id: 'anime', label: 'Anime' },
                                     { id: 'theatre', label: '3D Theatre' },
                                     { id: 'search', label: 'Search' },
-                                    { id: 'my-list', label: 'My List' }, // Note: My List will trigger login catch in AppNew
+                                    { id: 'my-list', label: 'My List' },
+                                    { id: 'support', label: 'Help & Support' },
                                 ].map(item => (
                                     <button
                                         key={item.id}
                                         onClick={() => handleNavClick(item.id)}
-                                        className={`w-full text-left text-2xl font-bold py-3 px-4 rounded-xl transition ${activeTab === item.id ? 'bg-white/5 text-white border-l-4 border-brand-red' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
+                                        className={`w-full text-left text-xl font-bold py-3 px-4 rounded-xl transition active:scale-[0.98] flex items-center justify-between ${activeTab === item.id ? 'bg-white/10 text-white border-l-4 border-brand-red' : 'text-gray-300 hover:text-white hover:bg-white/5'}`}
                                     >
-                                        {item.label}
+                                        <span>{item.label}</span>
+                                        <ChevronRight size={18} className={activeTab === item.id ? 'text-brand-red' : 'text-gray-600'} />
                                     </button>
                                 ))}
                             </div>
 
-                            <div className="space-y-4 pt-8 border-t border-white/10">
+                            <div className="space-y-3 py-6 border-t border-white/10">
                                 {isInstallable && (
-                                    <button onClick={() => { installPwa(); setMobileMenuOpen(false); }} className="w-full flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-brand-red/20 to-transparent border border-brand-red/30 rounded-xl">
+                                    <button onClick={() => { installPwa(); setMobileMenuOpen(false); }} className="w-full flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-brand-red/20 to-transparent border border-brand-red/30 rounded-xl active:scale-[0.98] transition">
                                         <Smartphone size={20} className="text-brand-red" />
                                         <div className="text-left">
                                             <div className="text-white font-bold text-sm">Install App</div>
-                                            <div className="text-[10px] text-gray-400">Add to Home Screen</div>
+                                            <div className="text-[11px] text-gray-400">Add to Home Screen</div>
                                         </div>
                                     </button>
                                 )}
 
                                 {currentUser ? (
-                                    <>
-                                        <button onClick={() => handleNavClick('account')} className="w-full text-left font-bold text-gray-400 hover:text-white px-4 py-2">Account Settings</button>
-                                        <button onClick={logout} className="w-full text-left font-bold text-brand-red px-4 py-2">Sign Out</button>
-                                    </>
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                        <button onClick={() => handleNavClick('account')} className="w-full text-center font-bold text-gray-200 hover:text-white bg-white/5 border border-white/10 px-4 py-2.5 rounded-xl active:scale-95 transition text-sm">Account</button>
+                                        <button onClick={logout} className="w-full text-center font-bold text-brand-red bg-brand-red/10 border border-brand-red/25 px-4 py-2.5 rounded-xl active:scale-95 transition text-sm">Sign Out</button>
+                                    </div>
                                 ) : (
-                                    <button onClick={onLoginClick} className="w-full text-left font-bold text-brand-red px-4 py-2">Sign In</button>
+                                    <button onClick={onLoginClick} className="w-full text-center font-bold text-white bg-brand-red hover:bg-red-700 px-4 py-3 rounded-xl active:scale-95 transition">Sign In</button>
                                 )}
                             </div>
                         </div>
