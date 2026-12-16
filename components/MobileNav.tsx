@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, Bookmark, Sparkles, Armchair } from 'lucide-react';
+import { isTvDevice } from '../utils/tvMode';
 
 interface MobileNavProps {
     activeTab: string;
@@ -19,11 +20,12 @@ const MobileNav: React.FC<MobileNavProps> = ({ activeTab, setTab, currentProfile
         }
     };
 
+    const isTv = isTvDevice();
     const navItems = [
         { id: 'home', label: 'Home', icon: Home },
-        { id: 'theatre', label: '3D Cinema', icon: Armchair, isTheatre: true },
+        ...(!isTv ? [{ id: 'theatre', label: '3D Cinema', icon: Armchair, isTheatre: true }] : []),
         { id: 'anime', label: 'Anime', icon: Sparkles, isAnime: true },
-        { id: 'my-list', label: 'My List', icon: Bookmark },
+        ...(!isTv ? [{ id: 'my-list', label: 'My List', icon: Bookmark }] : []),
     ];
 
     return (

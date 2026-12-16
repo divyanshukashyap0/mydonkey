@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import { ChevronRight, ChevronLeft, Play, Plus, Check, ThumbsUp, Trash2, X } from 'lucide-react';
 import { Content } from '../types';
 import { useStore } from '../context/StoreContext';
+import { isTvDevice } from '../utils/tvMode';
 
 interface ContentRailProps {
     title: string;
@@ -46,6 +47,7 @@ const ContentRail: React.FC<ContentRailProps> = ({
     const scrollRef = useRef<HTMLDivElement>(null);
     const { currentProfile, toggleWatchlist, likedContent, toggleLike, currentUser, deleteContent } = useStore();
     const isAdmin = currentUser?.role === 'admin';
+    const isTv = isTvDevice();
 
     const scroll = (direction: 'left' | 'right') => {
         if (scrollRef.current) {
@@ -120,7 +122,11 @@ const ContentRail: React.FC<ContentRailProps> = ({
                             return (
                                 <div
                                     key={item.id}
-                                    className={`flex-shrink-0 snap-start transition-transform duration-200 md:hover:z-20 cursor-pointer select-none relative flex items-end active:scale-[0.96] md:active:scale-100 ${
+                                    role="button"
+                                    tabIndex={0}
+                                    data-tv-focusable="true"
+                                    aria-label={item.title}
+                                    className={`flex-shrink-0 snap-start transition-transform duration-200 md:hover:z-20 cursor-pointer select-none relative flex items-end active:scale-[0.96] md:active:scale-100 rounded-md focus-visible:outline-none focus-visible:scale-[1.04] focus-visible:z-30 ${
                                         size === 'mid'
                                             ? (showRanking
                                                 ? 'w-36 xs:w-40 sm:w-44 md:w-48'
@@ -136,6 +142,15 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                     onClick={() => {
                                         if (navigator.vibrate) navigator.vibrate(10);
                                         onDetails(item);
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            onDetails(item);
+                                        }
+                                    }}
+                                    onFocus={(e) => {
+                                        e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
                                     }}
                                 >
                                     {showRanking && (
@@ -255,35 +270,39 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                                     </span>
                                                 </button>
 
-                                                {/* Add to My List Button */}
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        toggleWatchlist(item.id);
-                                                    }}
-                                                    className="btn-icon w-8 h-8 rounded-full bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/30 hover:border-white text-white flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-md flex-shrink-0"
-                                                    title={isAdded ? "Remove from My List" : "Add to My List"}
-                                                    aria-label={isAdded ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
-                                                >
-                                                    {isAdded ? <Check size={16} className="text-green-400" /> : <Plus size={16} className="text-white" />}
-                                                </button>
+                                                {!isTv && (
+                                                    <>
+                                                        {/* Add to My List Button */}
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleWatchlist(item.id);
+                                                            }}
+                                                            className="btn-icon w-8 h-8 rounded-full bg-zinc-800/80 hover:bg-zinc-700/80 border border-white/30 hover:border-white text-white flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-md flex-shrink-0"
+                                                            title={isAdded ? "Remove from My List" : "Add to My List"}
+                                                            aria-label={isAdded ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
+                                                        >
+                                                            {isAdded ? <Check size={16} className="text-green-400" /> : <Plus size={16} className="text-white" />}
+                                                        </button>
 
-                                                {/* Like Button */}
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        toggleLike(item.id);
-                                                    }}
-                                                    className={`btn-icon w-8 h-8 rounded-full border flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-md flex-shrink-0 ${
-                                                        isLiked
-                                                            ? 'bg-white/25 border-white text-white'
-                                                            : 'bg-zinc-800/80 hover:bg-zinc-700/80 border-white/30 hover:border-white text-white'
-                                                    }`}
-                                                    title={isLiked ? "Liked" : "Like"}
-                                                    aria-label={isLiked ? `Unlike ${item.title}` : `Like ${item.title}`}
-                                                >
-                                                    <ThumbsUp size={14} className={isLiked ? "fill-white text-white" : "text-white"} />
-                                                </button>
+                                                        {/* Like Button */}
+                                                        <button
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleLike(item.id);
+                                                            }}
+                                                            className={`btn-icon w-8 h-8 rounded-full border flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-md flex-shrink-0 ${
+                                                                isLiked
+                                                                    ? 'bg-white/25 border-white text-white'
+                                                                    : 'bg-zinc-800/80 hover:bg-zinc-700/80 border-white/30 hover:border-white text-white'
+                                                            }`}
+                                                            title={isLiked ? "Liked" : "Like"}
+                                                            aria-label={isLiked ? `Unlike ${item.title}` : `Like ${item.title}`}
+                                                        >
+                                                            <ThumbsUp size={14} className={isLiked ? "fill-white text-white" : "text-white"} />
+                                                        </button>
+                                                    </>
+                                                )}
                                             </div>
                                             <div className="text-sm font-bold truncate">{item.title}</div>
                                             <div className="flex items-center gap-2 text-xs mt-1">

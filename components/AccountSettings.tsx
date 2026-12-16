@@ -388,7 +388,15 @@ const AccountSettings = ({ setActiveTab: _setActiveTab }: { setActiveTab: (tab: 
                         </p>
                     </div>
 
-                    <div className="flex items-center gap-2.5 self-start sm:self-auto">
+                    <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                        <a
+                            href="/MyDonkey.apk"
+                            download="MyDonkey-v1.0.0.apk"
+                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white hover:bg-zinc-200 text-black text-xs font-semibold transition cursor-pointer"
+                        >
+                            <Download size={15} />
+                            <span>Download App</span>
+                        </a>
                         <button
                             type="button"
                             onClick={() => navigate('/scan')}
@@ -649,6 +657,28 @@ const AccountSettings = ({ setActiveTab: _setActiveTab }: { setActiveTab: (tab: 
                                             </div>
                                             <ChevronRight size={16} className="text-zinc-600 group-hover:text-zinc-300 transition" />
                                         </button>
+
+                                        <a
+                                            href="/MyDonkey.apk"
+                                            download="MyDonkey-v1.0.0.apk"
+                                            className="w-full flex items-center justify-between px-5 sm:px-6 py-4 hover:bg-white/[0.03] transition text-left cursor-pointer group"
+                                        >
+                                            <div className="flex items-center gap-3.5">
+                                                <Smartphone size={18} className="text-brand-red shrink-0" />
+                                                <div>
+                                                    <div className="text-sm font-medium text-white flex items-center gap-2">
+                                                        <span>Download Android App (APK)</span>
+                                                        <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/[0.07] text-zinc-300 border border-white/10">
+                                                            v1.0.0
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-xs text-zinc-500 mt-0.5">
+                                                        For Android phones, tablets, and Android TV (12 MB)
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <Download size={16} className="text-zinc-400 group-hover:text-white transition shrink-0" />
+                                        </a>
 
                                         {isInstallable && (
                                             <button

@@ -63,6 +63,8 @@ import {
 } from './services/tmdbService';
 import { FALLBACK_CATALOG } from './services/fallbackCatalog';
 import { saveContentTitle, setWebpageTitle, setTheatreTitle, resolveContentTitleInstant } from './utils/titleManager';
+import { isTvDevice } from './utils/tvMode';
+import { initTvSpatialNavigation } from './utils/tvSpatialNav';
 import { SlidersHorizontal, Loader2 } from 'lucide-react';
 import { Content, ContinueWatchingItem, Section } from './types';
 import { StoreProvider, PERMANENT_ADMINS } from './context/StoreContext';
@@ -72,6 +74,11 @@ const MainLayout = () => {
     const { content, rawContent, currentUser, currentProfile, isLoading, isAuthenticated, sections, pages, settings, incrementViews, addToWatchHistory, removeFromContinueWatching, fetchContentById, isQuotaExceeded } = useStore();
     const location = useLocation();
     const navigate = useNavigate();
+    const isTv = isTvDevice();
+
+    useEffect(() => {
+        return initTvSpatialNavigation();
+    }, []);
 
     // Preserve previous tab and URL when entering modal routes (/browse/ or /watch/)
     const lastActiveTabRef = useRef<string>('home');
@@ -2382,7 +2389,7 @@ const MainLayout = () => {
                 />
             )}
 
-            {activeTab !== 'theatre' && !location.pathname.startsWith('/watch/') && (
+            {!isTv && activeTab !== 'theatre' && !location.pathname.startsWith('/watch/') && (
                 <TheatreFAB onClick={() => handleTabChange('theatre')} />
             )}
 

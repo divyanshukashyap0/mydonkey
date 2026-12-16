@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Search, Menu, X, User, LogOut, Settings, LayoutDashboard, ChevronRight, ChevronDown, Smartphone, Download, Loader2, Star, Play, Film, Armchair } from 'lucide-react';
+import { Search, Menu, X, User, LogOut, Settings, LayoutDashboard, ChevronRight, ChevronDown, Smartphone, Download, Loader2, Star, Play, Film, Armchair, Mic } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { searchTMDBMulti, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres } from '../services/tmdbService';
 import { buildEmbedUrl } from '../utils/embedUrl';
 import { saveContentTitle, setWebpageTitle } from '../utils/titleManager';
+import { isTvDevice, startVoiceSearch } from '../utils/tvMode';
 import { Content } from '../types';
 
 interface TopNavProps {
@@ -24,6 +25,9 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
     const [searchResults, setSearchResults] = useState<Partial<Content>[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+    const [isVoiceListening, setIsVoiceListening] = useState(false);
+    const isTv = isTvDevice();
+    const stopVoiceRef = useRef<(() => void) | null>(null);
 
     const profileRef = useRef<HTMLDivElement>(null);
     const searchContainerRef = useRef<HTMLDivElement>(null);
@@ -199,6 +203,27 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
         }, 250);
     };
 
+    const handleVoiceSearch = () => {
+        if (isVoiceListening) {
+            stopVoiceRef.current?.();
+            stopVoiceRef.current = null;
+            setIsVoiceListening(false);
+            return;
+        }
+        stopVoiceRef.current = startVoiceSearch({
+            onListeningChange: setIsVoiceListening,
+            onResult: (transcript) => {
+                setSearchQuery(transcript);
+                setIsDropdownOpen(false);
+                navigate(`/search?q=${encodeURIComponent(transcript)}`);
+            },
+            onError: (msg) => {
+                navigate('/search');
+                alert(msg);
+            },
+        });
+    };
+
     const handleSelectResult = (item: Partial<Content>) => {
         setIsDropdownOpen(false);
         setIsSearchFocused(false);
@@ -334,8 +359,10 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                             { id: 'movies', label: 'Movies' },
                             { id: 'categories', label: 'Categories' },
                             { id: 'anime', label: 'Anime' },
-                            { id: 'theatre', label: '3D Theatre' },
-                            { id: 'my-list', label: 'My List' },
+                            ...(!isTv ? [
+                                { id: 'theatre', label: '3D Theatre' },
+                                { id: 'my-list', label: 'My List' },
+                            ] : []),
                         ].map(item => {
                             const isActive = activeTab === item.id;
                             return (
@@ -412,13 +439,26 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                 <button
                                     type="button"
                                     onClick={handleClearSearch}
-                                    className="text-gray-400 hover:text-white hover:bg-white/20 p-1 rounded-full transition-colors flex-shrink-0"
+                                    className="text-gray-400 hover:text-white hover:bg-white/20 p-1 rounded-full transition-colors flex-shrink-0 cursor-pointer"
                                     aria-label="Clear search"
                                     title="Clear"
                                 >
                                     <X size={14} />
                                 </button>
                             ) : null}
+                            <button
+                                type="button"
+                                onClick={handleVoiceSearch}
+                                className={`ml-1 p-1.5 rounded-full transition-all flex-shrink-0 cursor-pointer ${
+                                    isVoiceListening
+                                        ? 'bg-brand-red text-white animate-pulse shadow-[0_0_12px_rgba(229,9,20,0.8)]'
+                                        : 'text-gray-300 hover:text-white hover:bg-white/15'
+                                }`}
+                                aria-label="Search with microphone"
+                                title={isVoiceListening ? 'Listening... Tap to stop' : 'Voice Search'}
+                            >
+                                <Mic size={15} />
+                            </button>
                         </form>
 
                         {/* Dropdown Results Panel */}
@@ -655,9 +695,9 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                     { id: 'tv', label: 'TV Shows' },
                                     { id: 'categories', label: 'Categories' },
                                     { id: 'anime', label: 'Anime' },
-                                    { id: 'theatre', label: '3D Theatre' },
+                                    ...(!isTv ? [{ id: 'theatre', label: '3D Theatre' }] : []),
                                     { id: 'search', label: 'Search' },
-                                    { id: 'my-list', label: 'My List' },
+                                    ...(!isTv ? [{ id: 'my-list', label: 'My List' }] : []),
                                     { id: 'support', label: 'Help & Support' },
                                 ].map(item => (
                                     <button

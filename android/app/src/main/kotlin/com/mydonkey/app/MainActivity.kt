@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
@@ -156,6 +157,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val voiceSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        val spoken = matches?.firstOrNull()?.trim().orEmpty()
+        val payload = JSONObject().apply {
+            put("query", spoken)
+            if (result.resultCode != RESULT_OK && spoken.isEmpty()) {
+                put("cancelled", true)
+            }
+        }.toString()
+        mainWebView?.post {
+            mainWebView?.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('mydonkey-voice-search', { detail: $payload }));",
+                null
+            )
+        }
+    }
+
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -180,6 +200,27 @@ class MainActivity : ComponentActivity() {
             if (!isTrustedHost(url) || !url.startsWith("https://")) return
             runOnUiThread {
                 launchAuthInSystemBrowser(url)
+            }
+        }
+
+        @JavascriptInterface
+        fun startVoiceSearch() {
+            runOnUiThread {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak movie or TV show name...")
+                }
+                runCatching {
+                    voiceSearchLauncher.launch(intent)
+                }.onFailure {
+                    val payload = JSONObject().apply {
+                        put("error", "Voice search service is unavailable on this device.")
+                    }.toString()
+                    mainWebView?.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('mydonkey-voice-search', { detail: $payload }));",
+                        null
+                    )
+                }
             }
         }
     }
@@ -489,6 +530,9 @@ class MainActivity : ComponentActivity() {
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
                 isInitialLoading = false
+                if (isTelevisionDevice()) {
+                    view?.requestFocus()
+                }
                 CookieManager.getInstance().flush()
             }
 

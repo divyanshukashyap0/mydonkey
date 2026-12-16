@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Play, Plus, Check, ThumbsUp, Star, Film, Tv, Sparkles, Loader2 } from 'lucide-react';
 import { Content } from '../types';
 import { useStore } from '../context/StoreContext';
+import { isTvDevice } from '../utils/tvMode';
 import { fetchEndlessDiscoverPage } from '../services/tmdbService';
 import Pagination from './Pagination';
 
@@ -27,6 +28,7 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
     totalMaxPages = 100
 }) => {
     const { settings, currentProfile, toggleWatchlist, likedContent, toggleLike } = useStore();
+    const isTv = isTvDevice();
     const [currentPage, setCurrentPage] = useState(1);
     const [items, setItems] = useState<Content[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -163,11 +165,24 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
                         return (
                             <div
                                 key={item.id}
+                                role="button"
+                                tabIndex={0}
+                                data-tv-focusable="true"
+                                aria-label={item.title}
                                 onClick={() => {
                                     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
                                     onDetails(item);
                                 }}
-                                className="group relative cursor-pointer aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900/90 border border-white/10 md:hover:shadow-[0_10px_30px_rgba(229,9,20,0.3)] md:hover:border-brand-red/60 transition-transform duration-200 md:hover:scale-[1.04] md:hover:z-20 active:scale-[0.96] select-none"
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        onDetails(item);
+                                    }
+                                }}
+                                onFocus={(e) => {
+                                    e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+                                }}
+                                className="group relative cursor-pointer aspect-[2/3] rounded-xl overflow-hidden bg-zinc-900/90 border border-white/10 md:hover:shadow-[0_10px_30px_rgba(229,9,20,0.3)] md:hover:border-brand-red/60 transition-transform duration-200 md:hover:scale-[1.04] md:hover:z-20 active:scale-[0.96] select-none focus-visible:outline-none focus-visible:scale-[1.04] focus-visible:z-30"
                             >
                                 {/* Poster Image */}
                                 <img
@@ -222,32 +237,36 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
                                             <Play size={12} className="fill-black" />
                                             <span>Watch</span>
                                         </button>
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleWatchlist(item.id);
-                                            }}
-                                            className="btn-icon w-7 h-7 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border border-white/20 text-white transition active:scale-95 flex items-center justify-center cursor-pointer shadow-md"
-                                            title={isAdded ? "Remove from My List" : "Add to My List"}
-                                            aria-label={isAdded ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
-                                        >
-                                            {isAdded ? <Check size={14} className="text-green-400" /> : <Plus size={14} />}
-                                        </button>
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleLike(item.id);
-                                            }}
-                                            className={`btn-icon w-7 h-7 rounded-lg border transition active:scale-95 flex items-center justify-center cursor-pointer shadow-md ${
-                                                isLiked
-                                                    ? 'bg-brand-red/30 border-brand-red text-brand-red'
-                                                    : 'bg-zinc-800/90 hover:bg-zinc-700 border-white/20 text-white'
-                                            }`}
-                                            title={isLiked ? "Liked" : "Like"}
-                                            aria-label={isLiked ? `Unlike ${item.title}` : `Like ${item.title}`}
-                                        >
-                                            <ThumbsUp size={12} className={isLiked ? "fill-current" : ""} />
-                                        </button>
+                                        {!isTv && (
+                                            <>
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        toggleWatchlist(item.id);
+                                                    }}
+                                                    className="btn-icon w-7 h-7 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 border border-white/20 text-white transition active:scale-95 flex items-center justify-center cursor-pointer shadow-md"
+                                                    title={isAdded ? "Remove from My List" : "Add to My List"}
+                                                    aria-label={isAdded ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
+                                                >
+                                                    {isAdded ? <Check size={14} className="text-green-400" /> : <Plus size={14} />}
+                                                </button>
+                                                <button
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        toggleLike(item.id);
+                                                    }}
+                                                    className={`btn-icon w-7 h-7 rounded-lg border transition active:scale-95 flex items-center justify-center cursor-pointer shadow-md ${
+                                                        isLiked
+                                                            ? 'bg-brand-red/30 border-brand-red text-brand-red'
+                                                            : 'bg-zinc-800/90 hover:bg-zinc-700 border-white/20 text-white'
+                                                    }`}
+                                                    title={isLiked ? "Liked" : "Like"}
+                                                    aria-label={isLiked ? `Unlike ${item.title}` : `Like ${item.title}`}
+                                                >
+                                                    <ThumbsUp size={12} className={isLiked ? "fill-current" : ""} />
+                                                </button>
+                                            </>
+                                        )}
                                     </div>
                                 </div>
                             </div>

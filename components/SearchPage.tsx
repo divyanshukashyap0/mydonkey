@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, X, Loader2, History, Trash2, Clock, Sparkles } from 'lucide-react';
+import { Search, X, Loader2, History, Trash2, Clock, Sparkles, Mic } from 'lucide-react';
 import { Content, Section } from '../types';
 import { useStore } from '../context/StoreContext';
+import { startVoiceSearch } from '../utils/tvMode';
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { searchTMDBMulti, fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
@@ -26,6 +27,9 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
     const [matchingSections, setMatchingSections] = useState<Section[]>([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [isSearching, setIsSearching] = useState(false);
+    const [isVoiceListening, setIsVoiceListening] = useState(false);
+    const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
+    const stopVoiceRef = useRef<(() => void) | null>(null);
 
     // Search History: check if user enabled it (default true)
     const isHistoryEnabled = currentUser?.searchHistoryEnabled !== false && localStorage.getItem('my_donkey_search_history_enabled') !== 'false';
@@ -124,6 +128,26 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
         } else {
             setSearchParams({}, { replace: true });
         }
+    };
+
+    const handleVoiceButtonClick = () => {
+        setVoiceMessage(null);
+        if (isVoiceListening) {
+            stopVoiceRef.current?.();
+            stopVoiceRef.current = null;
+            setIsVoiceListening(false);
+            return;
+        }
+        stopVoiceRef.current = startVoiceSearch({
+            onListeningChange: setIsVoiceListening,
+            onResult: (transcript) => {
+                handleQueryChange(transcript);
+                saveToHistory(transcript);
+            },
+            onError: (msg) => {
+                setVoiceMessage(msg);
+            },
+        });
     };
 
     // Save to history automatically after user pauses typing (1.2s delay)
@@ -437,38 +461,68 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
         <div className="pt-20 sm:pt-24 px-4 md:px-12 pb-24 md:pb-12 min-h-screen relative">
             <div className="max-w-6xl mx-auto">
                 <div className="relative mb-8 sm:mb-12">
-                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                        <Search className="h-5 w-5 sm:h-6 sm:w-6 text-gray-400" />
-                    </div>
-                    <input
-                        id="search-input"
-                        type="text"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        spellCheck="false"
-                        aria-label="Search movies, TV shows, and anime"
-                        className="block w-full pl-12 sm:pl-14 pr-12 py-3.5 sm:py-5 bg-zinc-900/90 hover:bg-zinc-900 border border-white/20 hover:border-white/35 rounded-2xl focus:ring-2 focus:ring-brand-red/50 focus:border-brand-red text-white placeholder-gray-400 text-base sm:text-xl font-medium transition-all shadow-xl"
-                        placeholder="Search for movies, TV shows..."
-                        value={searchQuery}
-                        onChange={(e) => handleQueryChange(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' && searchQuery.trim()) {
-                                saveToHistory(searchQuery);
-                            }
-                        }}
-                    />
-                    {isSearching ? (
-                        <div className="absolute inset-y-0 right-0 pr-4 flex items-center">
-                            <Loader2 className="h-6 w-6 text-gray-400 animate-spin" />
+                    <div className="relative">
+                        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                            <Search className="h-5 w-5 sm:h-6 sm:w-6 text-gray-400" />
                         </div>
-                    ) : searchQuery ? (
-                        <button
-                            onClick={() => handleQueryChange('')}
-                            className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-white transition"
-                        >
-                            <X className="h-6 w-6" />
-                        </button>
-                    ) : null}
+                        <input
+                            id="search-input"
+                            type="text"
+                            autoComplete="off"
+                            autoCorrect="off"
+                            spellCheck="false"
+                            aria-label="Search movies, TV shows, and anime"
+                            className="block w-full pl-12 sm:pl-14 pr-24 sm:pr-28 py-3.5 sm:py-5 bg-zinc-900/90 hover:bg-zinc-900 border border-white/20 hover:border-white/35 rounded-2xl focus:ring-2 focus:ring-brand-red/50 focus:border-brand-red text-white placeholder-gray-400 text-base sm:text-xl font-medium transition-all shadow-xl"
+                            placeholder="Search for movies, TV shows..."
+                            value={searchQuery}
+                            onChange={(e) => handleQueryChange(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && searchQuery.trim()) {
+                                    saveToHistory(searchQuery);
+                                }
+                            }}
+                        />
+                        <div className="absolute inset-y-0 right-0 pr-3 sm:pr-4 flex items-center gap-1.5">
+                            {isSearching ? (
+                                <Loader2 className="h-5 w-5 sm:h-6 sm:w-6 text-gray-400 animate-spin" />
+                            ) : searchQuery ? (
+                                <button
+                                    type="button"
+                                    onClick={() => handleQueryChange('')}
+                                    className="p-2 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                                    aria-label="Clear search"
+                                    title="Clear"
+                                >
+                                    <X className="h-5 w-5" />
+                                </button>
+                            ) : null}
+                            <button
+                                type="button"
+                                onClick={handleVoiceButtonClick}
+                                className={`p-2.5 sm:p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center ${
+                                    isVoiceListening
+                                        ? 'bg-brand-red border-brand-red text-white animate-pulse shadow-[0_0_20px_rgba(229,9,20,0.8)]'
+                                        : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                                }`}
+                                aria-label="Search by voice"
+                                title={isVoiceListening ? 'Listening... Tap to stop' : 'Search using microphone'}
+                            >
+                                <Mic className="h-5 w-5" />
+                            </button>
+                        </div>
+                    </div>
+
+                    {isVoiceListening && (
+                        <div className="mt-3 flex items-center gap-2 text-xs sm:text-sm text-brand-red font-semibold animate-pulse px-1">
+                            <span className="w-2 h-2 rounded-full bg-brand-red" />
+                            <span>Listening... Speak the movie or TV show name now</span>
+                        </div>
+                    )}
+                    {voiceMessage && !isVoiceListening && (
+                        <div className="mt-3 text-xs sm:text-sm text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-2">
+                            {voiceMessage}
+                        </div>
+                    )}
                 </div>
 
                 {searchQuery ? (

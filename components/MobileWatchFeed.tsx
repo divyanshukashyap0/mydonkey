@@ -18,6 +18,7 @@ import {
 import { Content, Episode, Season } from '../types';
 import { SeriesEpisodeProgress, isEpisodeWatched } from '../utils/episodeProgress';
 import { normalizeGenre, isIndianContent } from '../services/recommendationService';
+import { isTvDevice } from '../utils/tvMode';
 
 interface MobileWatchFeedProps {
     content: Content;
@@ -91,6 +92,7 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
     const [isSynopsisExpanded, setIsSynopsisExpanded] = useState(false);
     const [suggestionFilter, setSuggestionFilter] = useState<SuggestionFilter>('all');
     const [shareCopied, setShareCopied] = useState(false);
+    const isTvMode = isTvDevice();
 
     const isSeriesActive = isTV && !isTrailer;
 
@@ -238,39 +240,43 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
                     </div>
                 )}
 
-                {/* Horizontal Action Pills Bar (Like, My List, Share, Next Ep, 3D Theatre, Fullscreen) */}
+                {/* Horizontal Action Pills Bar */}
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-rail mt-3 pb-0.5">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
-                            onToggleLike();
-                        }}
-                        className={`shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition active:scale-95 cursor-pointer ${
-                            isLiked
-                                ? 'bg-white text-black border-white shadow'
-                                : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/10'
-                        }`}
-                    >
-                        <ThumbsUp size={14} className={isLiked ? 'fill-black text-black' : ''} />
-                        <span>{isLiked ? 'Liked' : 'Like'}</span>
-                    </button>
+                    {!isTvMode && (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
+                                    onToggleLike();
+                                }}
+                                className={`shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition active:scale-95 cursor-pointer ${
+                                    isLiked
+                                        ? 'bg-white text-black border-white shadow'
+                                        : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/10'
+                                }`}
+                            >
+                                <ThumbsUp size={14} className={isLiked ? 'fill-black text-black' : ''} />
+                                <span>{isLiked ? 'Liked' : 'Like'}</span>
+                            </button>
 
-                    <button
-                        type="button"
-                        onClick={() => {
-                            if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
-                            onToggleMyList();
-                        }}
-                        className={`shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition active:scale-95 cursor-pointer ${
-                            isAddedToMyList
-                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/10'
-                        }`}
-                    >
-                        {isAddedToMyList ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}
-                        <span>{isAddedToMyList ? 'In My List' : 'My List'}</span>
-                    </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
+                                    onToggleMyList();
+                                }}
+                                className={`shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition active:scale-95 cursor-pointer ${
+                                    isAddedToMyList
+                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                        : 'bg-white/[0.08] hover:bg-white/[0.14] text-white border-white/10'
+                                }`}
+                            >
+                                {isAddedToMyList ? <Check size={14} strokeWidth={3} /> : <Plus size={14} />}
+                                <span>{isAddedToMyList ? 'In My List' : 'My List'}</span>
+                            </button>
+                        </>
+                    )}
 
                     {isSeriesActive && nextEpisodeInfo && (
                         <button
@@ -295,23 +301,27 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
                         <span>Fullscreen</span>
                     </button>
 
-                    <button
-                        type="button"
-                        onClick={handleShare}
-                        className="shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/10 active:scale-95 transition cursor-pointer"
-                    >
-                        {shareCopied ? <Check size={14} className="text-emerald-400" /> : <Share2 size={14} />}
-                        <span>{shareCopied ? 'Copied' : 'Share'}</span>
-                    </button>
+                    {!isTvMode && (
+                        <>
+                            <button
+                                type="button"
+                                onClick={handleShare}
+                                className="shrink-0 h-9 px-3.5 rounded-full text-xs font-bold flex items-center gap-1.5 bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/10 active:scale-95 transition cursor-pointer"
+                            >
+                                {shareCopied ? <Check size={14} className="text-emerald-400" /> : <Share2 size={14} />}
+                                <span>{shareCopied ? 'Copied' : 'Share'}</span>
+                            </button>
 
-                    <button
-                        type="button"
-                        onClick={onOpenTheatre}
-                        className="shrink-0 h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/35 active:scale-95 transition cursor-pointer"
-                    >
-                        <Armchair size={14} />
-                        <span>3D Theatre</span>
-                    </button>
+                            <button
+                                type="button"
+                                onClick={onOpenTheatre}
+                                className="shrink-0 h-9 px-3.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/35 active:scale-95 transition cursor-pointer"
+                            >
+                                <Armchair size={14} />
+                                <span>3D Theatre</span>
+                            </button>
+                        </>
+                    )}
                 </div>
             </div>
 

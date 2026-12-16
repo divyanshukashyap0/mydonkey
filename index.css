@@ -28,6 +28,14 @@ label {
   outline-offset: 2px;
 }
 
+/* High-contrast TV D-pad focus highlight */
+html.tv-mode :focus-visible,
+[data-tv-focusable="true"]:focus-visible {
+  outline: 3px solid #ffffff !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 5px rgba(229, 9, 20, 0.8), 0 12px 30px rgba(0, 0, 0, 0.85) !important;
+}
+
 @layer components {
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg 
@@ -638,4 +646,4 @@ html.video-player-active::-webkit-scrollbar {
   width: 0 !important;
   height: 0 !important;
 }
-
+

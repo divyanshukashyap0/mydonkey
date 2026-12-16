@@ -8,6 +8,7 @@ import SongsSection from './SongsSection';
 
 import { buildEmbedUrl, hasDriveSource, isExternalEmbedUrl } from '../utils/embedUrl';
 import { saveContentTitle, setWebpageTitle } from '../utils/titleManager';
+import { isTvDevice } from '../utils/tvMode';
 import { fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
 
 interface ContentDetailsProps {
@@ -20,6 +21,7 @@ interface ContentDetailsProps {
 const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent, onClose, onPlay, onDetails }) => {
     const navigate = useNavigate();
     const { currentProfile, toggleWatchlist, likedContent, toggleLike, currentUser, content: allContent, deleteContent, settings, fetchContentById } = useStore();
+    const isTv = isTvDevice();
     const [content, setContent] = useState<Content>(initialContent);
     const fetchedDocIdsRef = useRef<Set<string>>(new Set());
 
@@ -494,45 +496,52 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                                 </button>
                             )}
 
-                            <button
-                                onClick={() => {
-                                    const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
-                                    const posterUrl = content.poster_path || content.poster_path_mobile || '';
-                                    const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
-                                    navigate(`/theatre?id=${cid}&type=${content.type === 'tv' ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
-                                }}
-                                className="col-span-2 bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-black py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 hover:opacity-95 transition active:scale-95 shadow-lg border border-yellow-200/50"
-                            >
-                                <Armchair size={19} className="text-black" />
-                                <span>Watch in 3D Theatre</span>
-                            </button>
+                            {!isTv && (
+                                <button
+                                    onClick={() => {
+                                        const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
+                                        const posterUrl = content.poster_path || content.poster_path_mobile || '';
+                                        const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
+                                        navigate(`/theatre?id=${cid}&type=${content.type === 'tv' ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
+                                    }}
+                                    className="col-span-2 bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-black py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 hover:opacity-95 transition active:scale-95 shadow-lg border border-yellow-200/50"
+                                >
+                                    <Armchair size={19} className="text-black" />
+                                    <span>Watch in 3D Theatre</span>
+                                </button>
+                            )}
                         </div>
 
-                        {/* Secondary Actions (List, Like, Share, Download) */}
+                        {/* Secondary Actions (List, Like, Share, Admin Delete) */}
+                        {(!isTv || isAdmin) && (
                         <div className="flex items-center justify-around py-2 border-y border-white/10 mt-1">
-                            <button
-                                onClick={() => toggleWatchlist(content.id)}
-                                className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
-                            >
-                                {isAdded ? <Check size={20} className="text-green-400" /> : <Plus size={20} />}
-                                <span className="text-[10px]">My List</span>
-                            </button>
+                            {!isTv && (
+                                <>
+                                    <button
+                                        onClick={() => toggleWatchlist(content.id)}
+                                        className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
+                                    >
+                                        {isAdded ? <Check size={20} className="text-green-400" /> : <Plus size={20} />}
+                                        <span className="text-[10px]">My List</span>
+                                    </button>
 
-                            <button
-                                onClick={() => toggleLike(content.id)}
-                                className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
-                            >
-                                <ThumbsUp size={20} className={isLiked ? "fill-white text-white" : ""} />
-                                <span className="text-[10px]">{isLiked ? 'Liked' : 'Rate'}</span>
-                            </button>
+                                    <button
+                                        onClick={() => toggleLike(content.id)}
+                                        className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
+                                    >
+                                        <ThumbsUp size={20} className={isLiked ? "fill-white text-white" : ""} />
+                                        <span className="text-[10px]">{isLiked ? 'Liked' : 'Rate'}</span>
+                                    </button>
 
-                            <button
-                                onClick={handleShareContent}
-                                className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
-                            >
-                                <Share2 size={20} />
-                                <span className="text-[10px]">Share</span>
-                            </button>
+                                    <button
+                                        onClick={handleShareContent}
+                                        className="flex flex-col items-center gap-1 text-gray-400 hover:text-white transition"
+                                    >
+                                        <Share2 size={20} />
+                                        <span className="text-[10px]">Share</span>
+                                    </button>
+                                </>
+                            )}
 
                             {isAdmin && (
                                 <button
@@ -553,6 +562,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                                 </button>
                             )}
                         </div>
+                        )}
 
                         {/* Cast & Genres Information */}
                         {(content.cast || content.director || content.creators || content.genres) && (
@@ -635,41 +645,45 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                                     </button>
                                 )}
 
-                                <button
-                                    onClick={() => {
-                                        const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
-                                        const posterUrl = content.poster_path || content.poster_path_mobile || '';
-                                        const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
-                                        navigate(`/theatre?id=${cid}&type=${content.type === 'tv' ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
-                                    }}
-                                    className="bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-black px-7 py-3.5 rounded-xl font-extrabold text-lg flex items-center gap-2 hover:opacity-95 transition-all hover:scale-105 active:scale-95 shadow-2xl border border-yellow-200/50 cursor-pointer"
-                                    title="Watch on Big Screen in 3D Virtual Cinema"
-                                >
-                                    <Armchair size={22} className="text-black" />
-                                    <span>3D Theatre</span>
-                                </button>
+                                {!isTv && (
+                                    <>
+                                        <button
+                                            onClick={() => {
+                                                const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
+                                                const posterUrl = content.poster_path || content.poster_path_mobile || '';
+                                                const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
+                                                navigate(`/theatre?id=${cid}&type=${content.type === 'tv' ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
+                                            }}
+                                            className="bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-black px-7 py-3.5 rounded-xl font-extrabold text-lg flex items-center gap-2 hover:opacity-95 transition-all hover:scale-105 active:scale-95 shadow-2xl border border-yellow-200/50 cursor-pointer"
+                                            title="Watch on Big Screen in 3D Virtual Cinema"
+                                        >
+                                            <Armchair size={22} className="text-black" />
+                                            <span>3D Theatre</span>
+                                        </button>
 
-                                <button
-                                    onClick={() => toggleWatchlist(content.id)}
-                                    className="bg-gray-600/40 backdrop-blur-md p-3.5 rounded-full border border-white/20 hover:border-white transition hover:scale-105 active:scale-95 group"
-                                    title="My List"
-                                >
-                                    {isAdded ? <Check size={24} className="text-green-400" /> : <Plus size={24} />}
-                                </button>
-                                <button
-                                    onClick={() => toggleLike(content.id)}
-                                    className={`p-3.5 rounded-full border transition hover:scale-105 active:scale-95 ${isLiked ? 'bg-white/20 border-white text-white' : 'bg-gray-600/40 backdrop-blur-md border-white/20 hover:border-white text-white'}`}
-                                    title={isLiked ? "Liked" : "Rate"}
-                                >
-                                    <ThumbsUp size={24} className={isLiked ? "fill-white text-white" : "text-white"} />
-                                </button>
-                                <button
-                                    onClick={handleShareContent}
-                                    className="bg-gray-600/40 backdrop-blur-md p-3.5 rounded-full border border-white/20 hover:border-white transition hover:scale-105 active:scale-95"
-                                    title="Share"
-                                >
-                                    <Share2 size={24} />
-                                </button>
+                                        <button
+                                            onClick={() => toggleWatchlist(content.id)}
+                                            className="bg-gray-600/40 backdrop-blur-md p-3.5 rounded-full border border-white/20 hover:border-white transition hover:scale-105 active:scale-95 group"
+                                            title="My List"
+                                        >
+                                            {isAdded ? <Check size={24} className="text-green-400" /> : <Plus size={24} />}
+                                        </button>
+                                        <button
+                                            onClick={() => toggleLike(content.id)}
+                                            className={`p-3.5 rounded-full border transition hover:scale-105 active:scale-95 ${isLiked ? 'bg-white/20 border-white text-white' : 'bg-gray-600/40 backdrop-blur-md border-white/20 hover:border-white text-white'}`}
+                                            title={isLiked ? "Liked" : "Rate"}
+                                        >
+                                            <ThumbsUp size={24} className={isLiked ? "fill-white text-white" : "text-white"} />
+                                        </button>
+                                        <button
+                                            onClick={handleShareContent}
+                                            className="bg-gray-600/40 backdrop-blur-md p-3.5 rounded-full border border-white/20 hover:border-white transition hover:scale-105 active:scale-95"
+                                            title="Share"
+                                        >
+                                            <Share2 size={24} />
+                                        </button>
+                                    </>
+                                )}
 
                                 {isAdmin && (
                                     <button

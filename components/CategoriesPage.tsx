@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams, useLocation } from 'react-router-dom';
+import { isTvDevice } from '../utils/tvMode';
 import { 
     Play, 
     Info, 
@@ -111,6 +112,7 @@ export const GLOBAL_SUBCATEGORIES: SubcategoryOption[] = [
 
 const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) => {
     const { content, currentProfile, toggleWatchlist, settings } = useStore();
+    const isTv = isTvDevice();
     const [searchParams, setSearchParams] = useSearchParams();
 
     const location = useLocation();
@@ -956,22 +958,24 @@ const CategoriesPage: React.FC<CategoriesPageProps> = ({ onDetails, onPlay }) =>
                                         <span>Watch Now</span>
                                     </button>
                                     
-                                    <button
-                                        onClick={handleToggleWatchlist}
-                                        className="px-4 py-1.5 sm:px-5 sm:py-2 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs rounded-full flex items-center gap-1.5 backdrop-blur-md transition active:scale-95 cursor-pointer"
-                                    >
-                                        {isCurrentInWatchlist ? (
-                                            <>
-                                                <Check size={14} className="text-green-400" />
-                                                <span>My List</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Plus size={14} />
-                                                <span>My List</span>
-                                            </>
-                                        )}
-                                    </button>
+                                    {!isTv && (
+                                        <button
+                                            onClick={handleToggleWatchlist}
+                                            className="px-4 py-1.5 sm:px-5 sm:py-2 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs rounded-full flex items-center gap-1.5 backdrop-blur-md transition active:scale-95 cursor-pointer"
+                                        >
+                                            {isCurrentInWatchlist ? (
+                                                <>
+                                                    <Check size={14} className="text-green-400" />
+                                                    <span>My List</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Plus size={14} />
+                                                    <span>My List</span>
+                                                </>
+                                            )}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 
