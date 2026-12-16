@@ -2493,12 +2493,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             onMouseMove={resetInactivityTimer}
             onTouchStart={resetInactivityTimer}
             onClick={resetInactivityTimer}
-            className={`fixed inset-0 z-[100] bg-[#0a0a0c] flex flex-col font-sans select-none no-scrollbar overflow-hidden ${isMobileSplitMode ? 'justify-start items-stretch' : 'justify-center items-center'} ${!showControls && !isMobileSplitMode ? 'cursor-none' : ''}`}
+            className={`fixed inset-0 z-[100] bg-[#0a0a0c] flex flex-col font-sans select-none no-scrollbar overflow-hidden ${isMobileSplitMode ? 'justify-start items-stretch pt-safe bg-black' : 'justify-center items-center'} ${!showControls && !isMobileSplitMode ? 'cursor-none' : ''}`}
         >
             {/* Video Viewport Container: Sticky 16:9 top player on portrait smartphones, full-viewport otherwise */}
             <div
                 className={isMobileSplitMode
-                    ? 'relative w-full aspect-video max-h-[42dvh] bg-black shrink-0 overflow-hidden pt-safe border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.85)]'
+                    ? 'relative w-full aspect-video max-h-[42dvh] min-h-[190px] bg-black shrink-0 overflow-hidden border-b border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.85)]'
                     : 'relative flex-1 w-full h-full bg-black overflow-hidden'
                 }
             >
@@ -2541,21 +2541,23 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                     onError={(err) => setPlaybackError(err.message || 'Movi player playback error')}
                                 />
                             ) : finalUrl ? (
-                                <div className="relative w-full h-full">
-                                    <iframe
-                                        key={`embed-${content.id}`}
-                                        ref={embedIframeRef}
-                                        className="w-full h-full relative z-[30] border-0"
-                                        src={finalUrl}
-                                        sandbox={adShieldSandbox}
-                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                                        scrolling="no"
-                                        referrerPolicy="origin"
-                                        title={content.title}
-                                        onLoad={handleIframeLoad}
-                                        onError={handleIframeError}
-                                    />
-                                </div>
+                                <iframe
+                                    key={`embed-${content.id}`}
+                                    ref={embedIframeRef}
+                                    width="100%"
+                                    height="100%"
+                                    className="w-full h-full relative z-[30] border-0 block"
+                                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, display: 'block' }}
+                                    src={finalUrl}
+                                    sandbox={adShieldSandbox}
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                                    allowFullScreen
+                                    scrolling="no"
+                                    referrerPolicy="origin"
+                                    title={content.title}
+                                    onLoad={handleIframeLoad}
+                                    onError={handleIframeError}
+                                />
                             ) : null}
                         </div>
                     )}

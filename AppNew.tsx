@@ -1086,29 +1086,39 @@ const MainLayout = () => {
         }).filter(r => r.items.length > 0);
     }, [userFavoriteGenres, combinedWatchHistory, homeFilteredContent]);
 
-    // State for random heroes (refreshes on tab change)
-    const [randomHeroes, setRandomHeroes] = useState<{ movie: any; tv: any }>({
-        movie: null,
-        tv: null
-    });
+    // Seed for 100% randomized popular hero banners (refreshes on page load and tab switches)
+    const [heroShuffleSeed, setHeroShuffleSeed] = useState<number>(() => Math.random());
 
     useEffect(() => {
-        if (!content || content.length === 0) return;
-
-        if (activeTab === 'movies') {
-            const candidates = movies.filter(m => m.featured).length > 0 ? movies.filter(m => m.featured) : movies;
-            if (candidates.length > 0) {
-                setRandomHeroes(prev => ({ ...prev, movie: candidates[Math.floor(Math.random() * candidates.length)] }));
-            }
-        } else if (activeTab === 'tv') {
-            const candidates = tvShows.filter(t => t.featured).length > 0 ? tvShows.filter(t => t.featured) : tvShows;
-            if (candidates.length > 0) {
-                setRandomHeroes(prev => ({ ...prev, tv: candidates[Math.floor(Math.random() * candidates.length)] }));
-            }
+        if (activeTab === 'home' || activeTab === 'movies' || activeTab === 'tv') {
+            setHeroShuffleSeed(Math.random());
         }
-    }, [activeTab, content, movies.length, tvShows.length]);
+    }, [activeTab]);
 
-    // ── Curated Hero Carousel (Strictly Top-Rated with Valid YouTube Trailers) ──────────
+    const shuffleWithSeed = useCallback(<T,>(list: T[], seedOffset = 0): T[] => {
+        const arr = [...list];
+        let s = Math.floor(((heroShuffleSeed + seedOffset) % 1) * 2147483646) + 1;
+        const nextRand = () => {
+            s = (s * 16807) % 2147483647;
+            return (s - 1) / 2147483646;
+        };
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(nextRand() * (i + 1));
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+    }, [heroShuffleSeed]);
+
+    const getHeroPopularityScore = useCallback((c: Content): number => {
+        const views = Number(c.views || 0);
+        const likes = Number(c.likes || 0);
+        const rating = Number(c.vote_average || 0);
+        const year = Number(c.year || 0);
+        const recencyBoost = year >= 2024 ? 90 : year >= 2020 ? 45 : 0;
+        return views * 2 + likes * 5 + rating * 25 + (c.featured ? 120 : 0) + recencyBoost;
+    }, []);
+
+    // ── Popular Random Hero Carousel Pool (TMDB Trending & Popular with Valid YouTube Trailers) ──────────
     const [heroItems, setHeroItems] = useState<Content[]>([]);
     useEffect(() => {
         // Derive preferred language from combined watch history
@@ -1128,11 +1138,11 @@ const MainLayout = () => {
                 if (c.title && c.youtubeId) catalogTrailerMap.set(c.title.toLowerCase().trim(), c.youtubeId);
             });
 
-            // Filter for top-rated candidates (vote_average >= 7.5) with backdrops
-            const topRated = results.filter(r => (r.vote_average || 0) >= 7.5 && (r.backdrop_path || r.poster_path));
+            // Popular items with backdrops/posters and good rating
+            const popularPool = results.filter(r => ((r.vote_average || 0) >= 6.0 || (r.popularity || 0) >= 20) && (r.backdrop_path || r.poster_path));
 
             const resolved: Content[] = [];
-            for (const r of topRated) {
+            for (const r of popularPool) {
                 const title = r.title || r.name || 'Untitled';
                 let ytId = catalogTrailerMap.get(r.id) || catalogTrailerMap.get(title.toLowerCase().trim()) || '';
 
@@ -1143,7 +1153,6 @@ const MainLayout = () => {
                     } catch { }
                 }
 
-                // STRICT: ONLY items with valid YouTube trailer are allowed into hero items
                 if (ytId) {
                     resolved.push({
                         id: `tmdb_${r.id}`,
@@ -1167,8 +1176,6 @@ const MainLayout = () => {
             }
 
             if (resolved.length > 0) {
-                // Sort top-rated first
-                resolved.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
                 setHeroItems(resolved);
             }
         }).catch(err => {
@@ -1176,6 +1183,100 @@ const MainLayout = () => {
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [content.length]);
+
+    const randomizedHomeHeroes = useMemo<Content[]>(() => {
+        const seenIds = new Set<string>();
+        const seenTitles = new Set<string>();
+        const pool: Content[] = [];
+
+        const pushUnique = (item?: Content | null) => {
+            if (!item) return;
+            if (!(item.backdrop_path || item.poster_path)) return;
+            const normTitle = (item.title || '').toLowerCase().trim();
+            if (seenIds.has(item.id) || (normTitle && seenTitles.has(normTitle))) return;
+            seenIds.add(item.id);
+            if (normTitle) seenTitles.add(normTitle);
+            pool.push(item);
+        };
+
+        // Popular catalog content with trailers sorted by popularity score, taking a broad pool
+        const popularCatalog = content
+            .filter(c => Boolean(c.youtubeId && c.youtubeId.trim() !== ''))
+            .filter(c => Boolean(c.backdrop_path || c.poster_path))
+            .filter(c => (c.vote_average || 0) >= 6.0 || Boolean(c.featured) || (c.views || 0) > 0)
+            .sort((a, b) => getHeroPopularityScore(b) - getHeroPopularityScore(a))
+            .slice(0, 35);
+
+        // Merge dynamic trending/popular TMDB hero items + popular catalog + any admin-configured hero picks
+        const configuredIds = (settings.heroContentIds && settings.heroContentIds.length > 0)
+            ? settings.heroContentIds
+            : (settings.heroContentId ? [settings.heroContentId] : []);
+        configuredIds.forEach(hid => {
+            const match = content.find(c => c.id === hid || String(c.tmdbId) === String(hid))
+                || rawContent?.find(c => c.id === hid || String(c.tmdbId) === String(hid))
+                || FALLBACK_CATALOG.find(c => c.id === hid || String(c.tmdbId) === String(hid));
+            pushUnique(match);
+        });
+
+        heroItems.forEach(pushUnique);
+        popularCatalog.forEach(pushUnique);
+
+        // Fallback to any catalog item with trailers or backdrops if pool is still small
+        if (pool.length < 5) {
+            content
+                .filter(c => Boolean(c.backdrop_path || c.poster_path))
+                .sort((a, b) => getHeroPopularityScore(b) - getHeroPopularityScore(a))
+                .slice(0, 20)
+                .forEach(pushUnique);
+        }
+
+        // 100% random order across the popular pool
+        return shuffleWithSeed(pool, 0.11).slice(0, 10);
+    }, [content, rawContent, heroItems, settings.heroContentIds, settings.heroContentId, getHeroPopularityScore, shuffleWithSeed]);
+
+    const randomizedMovieHeroes = useMemo<Content[]>(() => {
+        const seen = new Set<string>();
+        const tmdbPopularMovies = heroItems.filter(h => h.type === 'movie');
+        const popularCatalogMovies = [...movies]
+            .filter(m => Boolean(m.youtubeId && m.youtubeId.trim() !== '') && Boolean(m.backdrop_path || m.poster_path))
+            .filter(m => (m.vote_average || 0) >= 6.0 || Boolean(m.featured) || (m.views || 0) > 0)
+            .sort((a, b) => getHeroPopularityScore(b) - getHeroPopularityScore(a))
+            .slice(0, 30);
+
+        const pool: Content[] = [];
+        for (const m of [...tmdbPopularMovies, ...popularCatalogMovies]) {
+            if (!seen.has(m.id)) {
+                seen.add(m.id);
+                pool.push(m);
+            }
+        }
+        if (pool.length === 0) {
+            movies.filter(m => Boolean(m.backdrop_path || m.poster_path)).slice(0, 15).forEach(m => pool.push(m));
+        }
+        return shuffleWithSeed(pool, 0.37).slice(0, 8);
+    }, [movies, heroItems, getHeroPopularityScore, shuffleWithSeed]);
+
+    const randomizedTvHeroes = useMemo<Content[]>(() => {
+        const seen = new Set<string>();
+        const tmdbPopularTv = heroItems.filter(h => h.type === 'tv');
+        const popularCatalogTv = [...tvShows]
+            .filter(t => Boolean(t.youtubeId && t.youtubeId.trim() !== '') && Boolean(t.backdrop_path || t.poster_path))
+            .filter(t => (t.vote_average || 0) >= 6.0 || Boolean(t.featured) || (t.views || 0) > 0)
+            .sort((a, b) => getHeroPopularityScore(b) - getHeroPopularityScore(a))
+            .slice(0, 30);
+
+        const pool: Content[] = [];
+        for (const t of [...tmdbPopularTv, ...popularCatalogTv]) {
+            if (!seen.has(t.id)) {
+                seen.add(t.id);
+                pool.push(t);
+            }
+        }
+        if (pool.length === 0) {
+            tvShows.filter(t => Boolean(t.backdrop_path || t.poster_path)).slice(0, 15).forEach(t => pool.push(t));
+        }
+        return shuffleWithSeed(pool, 0.61).slice(0, 8);
+    }, [tvShows, heroItems, getHeroPopularityScore, shuffleWithSeed]);
 
     // Handlers
     const handlePlay = (item: Content, mode: 'movie' | 'trailer' = 'movie') => {
@@ -1764,67 +1865,7 @@ const MainLayout = () => {
         }
 
         if (activeTab === 'home') {
-            // Check if admin has explicitly selected hero contents for the main screen
-            const configuredHeroIds = (settings.heroContentIds && settings.heroContentIds.length > 0)
-                ? settings.heroContentIds
-                : (settings.heroContentId ? [settings.heroContentId] : []);
-
-            const configuredHeroItems: Content[] = [];
-            const seenHeroIds = new Set<string>();
-
-            if (configuredHeroIds.length > 0) {
-                for (const hid of configuredHeroIds) {
-                    const match = content.find(c => c.id === hid || String(c.tmdbId) === String(hid))
-                        || rawContent?.find(c => c.id === hid || String(c.tmdbId) === String(hid))
-                        || FALLBACK_CATALOG.find(c => c.id === hid || String(c.tmdbId) === String(hid));
-                    if (match && !seenHeroIds.has(match.id)) {
-                        seenHeroIds.add(match.id);
-                        configuredHeroItems.push(match);
-                    }
-                }
-            }
-
-            // Strictly TOP-RATED content with verified YouTube TRAILERS (rating >= 7.5, sorted highest first)
-            const catalogWithTrailers = content
-                .filter(c => isIndianOrMarvelContent(c))
-                .filter(c => Boolean(c.youtubeId && c.youtubeId.trim() !== ''))
-                .filter(c => Boolean(c.backdrop_path || c.poster_path))
-                .filter(c => (c.vote_average || 0) >= 7.5)
-                .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
-
-            // Merge with dynamically verified hero items (also strictly with trailers & rating >= 7.5)
-            const dynamicWithTrailers = heroItems
-                .filter(c => isIndianOrMarvelContent(c))
-                .filter(c => Boolean(c.youtubeId && c.youtubeId.trim() !== ''))
-                .filter(c => (c.vote_average || 0) >= 7.5);
-
-            // Deduplicate automatic candidates
-            const autoCandidates: Content[] = [];
-            for (const item of [...catalogWithTrailers, ...dynamicWithTrailers]) {
-                if (!seenHeroIds.has(item.id)) {
-                    seenHeroIds.add(item.id);
-                    autoCandidates.push(item);
-                }
-            }
-
-            // Fallback if needed to any content with trailers
-            if (autoCandidates.length === 0 && configuredHeroItems.length === 0) {
-                content
-                    .filter(c => Boolean(c.youtubeId && c.youtubeId.trim() !== ''))
-                    .filter(c => Boolean(c.backdrop_path || c.poster_path))
-                    .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0))
-                    .slice(0, 5)
-                    .forEach(c => autoCandidates.push(c));
-            }
-
-            // Always sort automatic hero items by rating descending (highest rated first)
-            autoCandidates.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
-
-            // Admin-selected hero contents come first, followed by top-rated candidates
-            const heroCandidates: Content[] = [...configuredHeroItems, ...autoCandidates];
-
-            // Strictly take up to 10 items
-            const effectiveHeroItems = heroCandidates.slice(0, 10);
+            const effectiveHeroItems = randomizedHomeHeroes;
             const fallbackHero = effectiveHeroItems[0] || null;
 
             const homeContinueWatching = continueWatchingItems;
@@ -1933,13 +1974,7 @@ const MainLayout = () => {
                 ? [...movies].sort((a, b) => (isIndianOrMarvelContent(b) ? 1 : 0) - (isIndianOrMarvelContent(a) ? 1 : 0))
                 : movies;
 
-            // Strictly top-rated movies with verified YouTube trailers
-            const topRatedMovieHeroes = (indianOrMarvelMovies.length > 0 ? indianOrMarvelMovies : movies)
-                .filter(m => Boolean(m.youtubeId && m.youtubeId.trim() !== ''))
-                .filter(m => Boolean(m.backdrop_path || m.poster_path))
-                .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
-
-            const movieHeroItems = topRatedMovieHeroes.slice(0, 8);
+            const movieHeroItems = randomizedMovieHeroes;
             const movieHero = movieHeroItems.length > 0 ? movieHeroItems[0] : (movies.find(m => m.youtubeId) || movies[0] || null);
 
             return (
@@ -2007,13 +2042,7 @@ const MainLayout = () => {
                 ? [...tvShows].sort((a, b) => (isIndianOrMarvelContent(b) ? 1 : 0) - (isIndianOrMarvelContent(a) ? 1 : 0))
                 : tvShows;
 
-            // Strictly top-rated TV shows & web series with verified YouTube trailers
-            const topRatedTvHeroes = (indianOrMarvelTV.length > 0 ? indianOrMarvelTV : tvShows)
-                .filter(t => Boolean(t.youtubeId && t.youtubeId.trim() !== ''))
-                .filter(t => Boolean(t.backdrop_path || t.poster_path))
-                .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
-
-            const tvHeroItems = topRatedTvHeroes.slice(0, 8);
+            const tvHeroItems = randomizedTvHeroes;
             const tvHero = tvHeroItems.length > 0 ? tvHeroItems[0] : (tvShows.find(t => t.youtubeId) || tvShows[0] || null);
 
             return (

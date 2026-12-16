@@ -21,6 +21,18 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!-- Android 11+ (API 30+) package visibility for launching external browsers cleanly -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <supports-screens
         android:anyDensity="true"
         android:largeScreens="true"
@@ -60,15 +72,23 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep Links for mydonkey.in (incl. /watch, /browse, /scan?sessionId=...) -->
+            <!-- Deep Links for mydonkey.in playback, details, and QR scan (leaves /app-auth in external browser) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="www.mydonkey.in" />
-                <data android:scheme="https" android:host="mydonkey.in" />
-                <data android:scheme="http" android:host="www.mydonkey.in" />
-                <data android:scheme="http" android:host="mydonkey.in" />
+                <data android:scheme="https" android:host="www.mydonkey.in" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="www.mydonkey.in" android:pathPrefix="/browse" />
+                <data android:scheme="https" android:host="www.mydonkey.in" android:pathPrefix="/scan" />
+                <data android:scheme="https" android:host="mydonkey.in" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="mydonkey.in" android:pathPrefix="/browse" />
+                <data android:scheme="https" android:host="mydonkey.in" android:pathPrefix="/scan" />
+                <data android:scheme="http" android:host="www.mydonkey.in" android:pathPrefix="/watch" />
+                <data android:scheme="http" android:host="www.mydonkey.in" android:pathPrefix="/browse" />
+                <data android:scheme="http" android:host="www.mydonkey.in" android:pathPrefix="/scan" />
+                <data android:scheme="http" android:host="mydonkey.in" android:pathPrefix="/watch" />
+                <data android:scheme="http" android:host="mydonkey.in" android:pathPrefix="/browse" />
+                <data android:scheme="http" android:host="mydonkey.in" android:pathPrefix="/scan" />
             </intent-filter>
 
             <!-- OAuth Browser Callback Scheme (returns from Chrome Custom Tab back to app) -->

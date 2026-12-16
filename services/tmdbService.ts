@@ -27,6 +27,7 @@ export interface TMDBSearchResult {
     release_date?: string;      // movie
     first_air_date?: string;    // tv
     vote_average: number;
+    popularity?: number;
     overview: string;
     media_type?: string;
     genre_ids: number[];
@@ -398,13 +399,13 @@ export const INDIAN_LANGUAGES = ['hi', 'ta', 'te', 'ml', 'kn', 'pa', 'bn', 'mr',
 // ── Curated Hero Carousel ─────────────────────────────────────────────────────
 // Company IDs: Marvel=420,7505
 const MARVEL_COMPANY_IDS = '420,7505';
-const MIN_HERO_RATING = 7.5;
-const MIN_VOTE_COUNT = 100;
+const MIN_HERO_RATING = 6.2;
+const MIN_VOTE_COUNT = 50;
 
 async function fetchUniverseMovies(withCompanies: string, page = 1): Promise<TMDBSearchResult[]> {
     try {
         const data = await callTMDB('/discover/movie', {
-            sort_by: 'vote_average.desc',
+            sort_by: 'popularity.desc',
             'vote_average.gte': MIN_HERO_RATING,
             'vote_count.gte': MIN_VOTE_COUNT,
             with_companies: withCompanies,
@@ -421,7 +422,7 @@ async function fetchUniverseMovies(withCompanies: string, page = 1): Promise<TMD
 async function fetchIndianMovies(language: string, page = 1): Promise<TMDBSearchResult[]> {
     try {
         const data = await callTMDB('/discover/movie', {
-            sort_by: 'vote_average.desc',
+            sort_by: 'popularity.desc',
             'vote_average.gte': MIN_HERO_RATING,
             'vote_count.gte': MIN_VOTE_COUNT,
             with_origin_country: 'IN',
@@ -439,9 +440,9 @@ async function fetchIndianMovies(language: string, page = 1): Promise<TMDBSearch
 async function fetchIndianTVShows(language: string, page = 1): Promise<TMDBSearchResult[]> {
     try {
         const data = await callTMDB('/discover/tv', {
-            sort_by: 'vote_average.desc',
+            sort_by: 'popularity.desc',
             'vote_average.gte': MIN_HERO_RATING,
-            'vote_count.gte': 20,
+            'vote_count.gte': 15,
             with_origin_country: 'IN',
             with_original_language: language,
             language: 'en-US',
@@ -454,32 +455,77 @@ async function fetchIndianTVShows(language: string, page = 1): Promise<TMDBSearc
     }
 }
 
+async function fetchPopularMoviesPool(page = 1): Promise<TMDBSearchResult[]> {
+    try {
+        const data = await callTMDB('/movie/popular', {
+            language: 'en-US',
+            region: 'IN',
+            page,
+        });
+        return ((data.results || []) as any[]).map(r => ({ ...r, media_type: 'movie' }));
+    } catch (e) {
+        console.error('fetchPopularMoviesPool error', e);
+        return [];
+    }
+}
+
+async function fetchPopularTVPool(page = 1): Promise<TMDBSearchResult[]> {
+    try {
+        const data = await callTMDB('/tv/popular', {
+            language: 'en-US',
+            page,
+        });
+        return ((data.results || []) as any[]).map(r => ({ ...r, media_type: 'tv' }));
+    } catch (e) {
+        console.error('fetchPopularTVPool error', e);
+        return [];
+    }
+}
+
+async function fetchTrendingAllPool(page = 1): Promise<TMDBSearchResult[]> {
+    try {
+        const data = await callTMDB('/trending/all/week', {
+            language: 'en-US',
+            page,
+        });
+        return ((data.results || []) as any[]).filter(r => r.media_type === 'movie' || r.media_type === 'tv');
+    } catch (e) {
+        console.error('fetchTrendingAllPool error', e);
+        return [];
+    }
+}
+
 /**
- * Fetches a curated list of hero banner items:
- * - Indian movies (top-rated IN origin, honoring preferredLanguage if provided)
- * - Indian TV shows / web series (top-rated IN origin)
- * - Marvel Cinematic content (Marvel Studios / Entertainment)
- * All items have vote_average >= 7.5.
- * Results are shuffled with preferred-language content surfaced first.
+ * Fetches a 100% randomized pool of popular & trending hero banner items:
+ * - Weekly trending movies & TV shows
+ * - Popular movies & series (India + global)
+ * - Popular Indian cinema & web series
+ * - Popular Marvel / blockbuster releases
  */
 export async function fetchCuratedHeroContent(preferredLanguage?: string): Promise<TMDBSearchResult[]> {
     const preferredLang = preferredLanguage || 'hi';
 
-    // Pick random pages to widen the candidate pool each session
-    const rndPage = () => (Math.random() < 0.5 ? 1 : 2);
+    // Pick random pages across calls so every load surfaces different popular titles
+    const rndPage = (max = 3) => Math.floor(Math.random() * max) + 1;
 
     const [
+        trendingWeek,
+        popularMovies,
+        popularTv,
         marvelItems,
         indianMovies,
         indianHindi,
         indianTvShows,
         indianTvHindi,
     ] = await Promise.all([
-        fetchUniverseMovies(MARVEL_COMPANY_IDS, rndPage()),
-        fetchIndianMovies(preferredLang, rndPage()),
-        preferredLang !== 'hi' ? fetchIndianMovies('hi', rndPage()) : Promise.resolve([] as TMDBSearchResult[]),
-        fetchIndianTVShows(preferredLang, rndPage()),
-        preferredLang !== 'hi' ? fetchIndianTVShows('hi', rndPage()) : Promise.resolve([] as TMDBSearchResult[]),
+        fetchTrendingAllPool(rndPage(2)),
+        fetchPopularMoviesPool(rndPage(3)),
+        fetchPopularTVPool(rndPage(3)),
+        fetchUniverseMovies(MARVEL_COMPANY_IDS, rndPage(3)),
+        fetchIndianMovies(preferredLang, rndPage(3)),
+        preferredLang !== 'hi' ? fetchIndianMovies('hi', rndPage(3)) : Promise.resolve([] as TMDBSearchResult[]),
+        fetchIndianTVShows(preferredLang, rndPage(2)),
+        preferredLang !== 'hi' ? fetchIndianTVShows('hi', rndPage(2)) : Promise.resolve([] as TMDBSearchResult[]),
     ]);
 
     // Full Fisher-Yates shuffle
@@ -492,22 +538,26 @@ export async function fetchCuratedHeroContent(preferredLanguage?: string): Promi
         return a;
     };
 
-    // Deduplicate by id
+    // Deduplicate across all popular pools
     const seen = new Set<number>();
-    const dedup = (items: TMDBSearchResult[]) =>
-        items.filter(i => { if (seen.has(i.id)) return false; seen.add(i.id); return true; });
+    const combined = [
+        ...trendingWeek,
+        ...popularMovies,
+        ...popularTv,
+        ...indianMovies,
+        ...indianTvShows,
+        ...indianHindi,
+        ...indianTvHindi,
+        ...marvelItems,
+    ].filter(item => {
+        if (!item || seen.has(item.id)) return false;
+        if (!(item.backdrop_path || item.poster_path)) return false;
+        if ((item.vote_average || 0) < 6.0 && (item.popularity || 0) < 20) return false;
+        seen.add(item.id);
+        return true;
+    });
 
-    // Shuffle each group independently so order is never predictable
-    const ordered = [
-        ...dedup(shuffle(indianMovies)),
-        ...dedup(shuffle(indianTvShows)),
-        ...dedup(shuffle(indianHindi)),
-        ...dedup(shuffle(indianTvHindi)),
-        ...dedup(shuffle(marvelItems)),
-    ];
-
-    // Final full shuffle of the merged list for maximum variety
-    return shuffle(ordered.filter(i => i.backdrop_path || i.poster_path)).slice(0, 20);
+    return shuffle(combined).slice(0, 24);
 }
 
 export async function fetchTMDBDiscoverByCategory(options: {

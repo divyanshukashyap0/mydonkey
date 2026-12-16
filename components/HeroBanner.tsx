@@ -20,6 +20,7 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
     const slides: Content[] = items && items.length > 0 ? items : (item ? [item] : []);
 
     const [activeIdx, setActiveIdx] = useState(0);
+    const safeActiveIdx = slides.length > 0 ? activeIdx % slides.length : 0;
     const [loadedSlides, setLoadedSlides] = useState<Set<number>>(() => new Set([0]));
     const [showVideo, setShowVideo] = useState(false);
     const [videoPlaying, setVideoPlaying] = useState(false);
@@ -36,7 +37,13 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
         ? (currentUser?.autoplayEnabled === true)
         : (currentUser?.autoplayEnabled !== false);
 
-    const currentItem = slides[activeIdx] ?? null;
+    const currentItem = slides[safeActiveIdx] ?? null;
+
+    // Reset index smoothly if the hero items pool changes completely
+    const slidesSignature = slides.map(s => s.id).join(',');
+    useEffect(() => {
+        setActiveIdx(0);
+    }, [slidesSignature]);
 
     // Track active and adjacent slides to load images on demand without blocking initial boot
     useEffect(() => {

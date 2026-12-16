@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
         fun isTv(): Boolean = isTelevisionDevice()
 
         @JavascriptInterface
-        fun canUseCustomTabs(): Boolean = !isTelevisionDevice() && hasBrowserForUrl(HOME_URL)
+        fun canUseCustomTabs(): Boolean = !isTelevisionDevice()
 
         @JavascriptInterface
         fun openAuthTab(url: String) {
@@ -326,28 +326,54 @@ class MainActivity : ComponentActivity() {
         return isTvMode || hasLeanback
     }
 
-    private fun hasBrowserForUrl(url: String): Boolean {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        return intent.resolveActivity(packageManager) != null
+    private fun findExternalBrowserPackage(): String? {
+        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com")).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        val resolved = runCatching {
+            packageManager.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull().orEmpty()
+
+        val candidates = resolved
+            .mapNotNull { it.activityInfo?.packageName }
+            .filter { it != packageName }
+            .distinct()
+
+        return candidates.firstOrNull { it == "com.android.chrome" }
+            ?: candidates.firstOrNull { it.contains("chrome") || it.contains("browser") }
+            ?: candidates.firstOrNull()
     }
 
     private fun launchAuthInSystemBrowser(url: String) {
         val uri = Uri.parse(url)
-        val launchedCustomTab = runCatching {
-            val colorScheme = CustomTabColorSchemeParams.Builder()
-                .setToolbarColor(AndroidColor.parseColor("#0A0A0C"))
-                .build()
-            val customTabsIntent = CustomTabsIntent.Builder()
-                .setDefaultColorSchemeParams(colorScheme)
-                .setShowTitle(true)
-                .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                .build()
-            customTabsIntent.launchUrl(this, uri)
+        val browserPkg = findExternalBrowserPackage()
+
+        // Launch directly in the user's real external browser (e.g. Chrome) so existing Google accounts are already signed in
+        val launchedBrowser = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!browserPkg.isNullOrBlank()) {
+                    setPackage(browserPkg)
+                }
+            }
+            startActivity(intent)
             true
         }.getOrDefault(false)
 
-        if (!launchedCustomTab) {
-            openExternalUrl(url)
+        if (!launchedBrowser) {
+            runCatching {
+                val colorScheme = CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(AndroidColor.parseColor("#0A0A0C"))
+                    .build()
+                CustomTabsIntent.Builder()
+                    .setDefaultColorSchemeParams(colorScheme)
+                    .setShowTitle(true)
+                    .build()
+                    .launchUrl(this, uri)
+            }.onFailure {
+                openExternalUrl(url)
+            }
         }
     }
 
@@ -400,13 +426,15 @@ class MainActivity : ComponentActivity() {
         val cleanUa = defaultUa
             .replace("; wv", "")
             .replace("Version/4.0 ", "")
+            .replace(Regex("\\s+"), " ")
             .trim()
         val tvSuffix = if (isTelevisionDevice() && !cleanUa.contains("Android TV", ignoreCase = true)) {
             " Android TV"
         } else {
             ""
         }
-        settings.userAgentString = "$cleanUa MyDonkeyApp/1.0$tvSuffix"
+        settings.userAgentString = "$cleanUa$tvSuffix"
+        settings.allowContentAccess = true
     }
 
     private fun createConfiguredWebView(initialUrl: String): WebView {
@@ -422,6 +450,7 @@ class MainActivity : ComponentActivity() {
         }
 
         applyCommonWebSettings(webView.settings)
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.addJavascriptInterface(MyDonkeyAndroidBridge(), "MyDonkeyAndroid")
 
         val cookieManager = CookieManager.getInstance()
@@ -492,6 +521,10 @@ class MainActivity : ComponentActivity() {
                 val urlStr = uri.toString()
 
                 if (scheme == "http" || scheme == "https") {
+                    // Allow nested player subframes inside sandboxed video embeds (e.g. Nxsha mirrors)
+                    if (!request.isForMainFrame) {
+                        return false
+                    }
                     if (isTrustedHost(urlStr)) {
                         return false
                     }
@@ -526,6 +559,10 @@ class MainActivity : ComponentActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 loadProgress = newProgress
                 if (newProgress >= 65 && isInitialLoading) {
