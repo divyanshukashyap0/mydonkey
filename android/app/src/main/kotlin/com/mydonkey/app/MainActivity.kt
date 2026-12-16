@@ -1,0 +1,831 @@
+package com.mydonkey.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.app.PictureInPictureParams
+import android.app.UiModeManager
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import android.util.Rational
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONObject
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val HOME_URL = "https://www.mydonkey.in"
+
+        private val TRUSTED_HOST_SUFFIXES = listOf(
+            "mydonkey.in",
+            "nxsha.space",
+            "accounts.google.com",
+            "accounts.youtube.com",
+            "firebaseapp.com",
+            "googleapis.com",
+            "google.com",
+            "gstatic.com",
+            "appleid.apple.com",
+            "apple.com",
+            "razorpay.com",
+            "youtube.com",
+            "youtu.be"
+        )
+    }
+
+    private var mainWebView: WebView? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
+
+    private var customVideoView by mutableStateOf<View?>(null)
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var isInitialLoading by mutableStateOf(true)
+    private var loadProgress by mutableIntStateOf(0)
+    private var hasNetworkError by mutableStateOf(false)
+    private var errorDescription by mutableStateOf("Check your Wi-Fi or mobile data connection.")
+
+    private var lastBackPressTime = 0L
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val req = pendingPermissionRequest ?: return@registerForActivityResult
+        pendingPermissionRequest = null
+
+        val grantedResources = mutableListOf<String>()
+        for (res in req.resources) {
+            when (res) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    val camGranted = results[Manifest.permission.CAMERA] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (camGranted) grantedResources.add(res)
+                }
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (micGranted) grantedResources.add(res)
+                }
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> grantedResources.add(res)
+            }
+        }
+
+        if (grantedResources.isNotEmpty()) {
+            req.grant(grantedResources.toTypedArray())
+        } else {
+            req.deny()
+        }
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback ?: return@registerForActivityResult
+        filePathCallback = null
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        callback.onReceiveValue(uris)
+    }
+
+    inner class MyDonkeyAndroidBridge {
+        @JavascriptInterface
+        fun isAndroidApp(): Boolean = true
+
+        @JavascriptInterface
+        fun isTv(): Boolean = isTelevisionDevice()
+
+        @JavascriptInterface
+        fun canUseCustomTabs(): Boolean = !isTelevisionDevice() && hasBrowserForUrl(HOME_URL)
+
+        @JavascriptInterface
+        fun openAuthTab(url: String) {
+            if (!isTrustedHost(url) || !url.startsWith("https://")) return
+            runOnUiThread {
+                launchAuthInSystemBrowser(url)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        val initialUrl = extractInitialUrl(intent)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    customVideoView != null -> exitFullscreenVideo()
+                    mainWebView?.canGoBack() == true -> mainWebView?.goBack()
+                    else -> {
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressTime < 2000L) {
+                            finish()
+                        } else {
+                            lastBackPressTime = now
+                            Toast.makeText(this@MainActivity, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        })
+
+        setContent {
+            MyDonkeyAppScreen(
+                initialUrl = initialUrl,
+                isInitialLoading = isInitialLoading,
+                loadProgress = loadProgress,
+                hasNetworkError = hasNetworkError,
+                errorDescription = errorDescription,
+                customVideoView = customVideoView,
+                onRetry = { retryLoad() },
+                onOpenNetworkSettings = {
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                    }
+                },
+                onCreateMainWebView = { createConfiguredWebView(it) }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+
+        val data = intent.data ?: return
+        if (data.scheme?.lowercase() == "mydonkey" && data.host?.lowercase() == "auth-callback") {
+            val sessionId = data.getQueryParameter("sessionId").orEmpty()
+            val cancelled = data.getQueryParameter("cancelled") == "1"
+            val payload = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("cancelled", cancelled)
+            }.toString()
+
+            mainWebView?.post {
+                mainWebView?.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('mydonkey-app-auth-callback', { detail: $payload }));",
+                    null
+                )
+            }
+            return
+        }
+
+        val url = extractInitialUrl(intent)
+        if (url != HOME_URL) {
+            hasNetworkError = false
+            mainWebView?.loadUrl(url)
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (customVideoView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val canPip = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+            if (canPip) {
+                runCatching {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    enterPictureInPictureMode(params)
+                }
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode && customVideoView != null) {
+            setSystemBarsVisible(false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mainWebView?.onResume()
+    }
+
+    override fun onPause() {
+        mainWebView?.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainWebView?.apply {
+            stopLoading()
+            destroy()
+        }
+        mainWebView = null
+        super.onDestroy()
+    }
+
+    private fun extractInitialUrl(intent: Intent?): String {
+        val data = intent?.data ?: return HOME_URL
+        val host = data.host?.lowercase() ?: return HOME_URL
+        return if (host == "mydonkey.in" || host == "www.mydonkey.in") {
+            data.toString().replaceFirst("http://", "https://")
+        } else {
+            HOME_URL
+        }
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        return isTvMode || hasLeanback
+    }
+
+    private fun hasBrowserForUrl(url: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        return intent.resolveActivity(packageManager) != null
+    }
+
+    private fun launchAuthInSystemBrowser(url: String) {
+        val uri = Uri.parse(url)
+        val launchedCustomTab = runCatching {
+            val colorScheme = CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(AndroidColor.parseColor("#0A0A0C"))
+                .build()
+            val customTabsIntent = CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(colorScheme)
+                .setShowTitle(true)
+                .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                .build()
+            customTabsIntent.launchUrl(this, uri)
+            true
+        }.getOrDefault(false)
+
+        if (!launchedCustomTab) {
+            openExternalUrl(url)
+        }
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun isTrustedHost(urlString: String?): Boolean {
+        if (urlString.isNullOrBlank()) return false
+        if (urlString == "about:blank") return true
+        val host = runCatching { Uri.parse(urlString).host?.lowercase() }.getOrNull() ?: return false
+        return TRUSTED_HOST_SUFFIXES.any { suffix ->
+            host == suffix || host.endsWith(".$suffix")
+        }
+    }
+
+    private fun retryLoad() {
+        hasNetworkError = false
+        isInitialLoading = true
+        val webView = mainWebView ?: return
+        val target = webView.url
+        if (target.isNullOrBlank() || target == "about:blank") {
+            webView.loadUrl(HOME_URL)
+        } else {
+            webView.reload()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun applyCommonWebSettings(settings: WebSettings) {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.allowFileAccess = true
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        settings.textZoom = 100
+
+        // Clean UA without '; wv' so Google Auth works cleanly on redirect without blocked-webview errors
+        val defaultUa = settings.userAgentString ?: ""
+        val cleanUa = defaultUa
+            .replace("; wv", "")
+            .replace("Version/4.0 ", "")
+            .trim()
+        val tvSuffix = if (isTelevisionDevice() && !cleanUa.contains("Android TV", ignoreCase = true)) {
+            " Android TV"
+        } else {
+            ""
+        }
+        settings.userAgentString = "$cleanUa MyDonkeyApp/1.0$tvSuffix"
+    }
+
+    private fun createConfiguredWebView(initialUrl: String): WebView {
+        val webView = WebView(this).apply {
+            setBackgroundColor(AndroidColor.parseColor("#0A0A0C"))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        applyCommonWebSettings(webView.settings)
+        webView.addJavascriptInterface(MyDonkeyAndroidBridge(), "MyDonkeyAndroid")
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                runCatching {
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val request = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(mimeType)
+                        addRequestHeader("User-Agent", userAgent)
+                        setTitle(fileName)
+                        setDescription("Downloading from My Donkey")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(request)
+                    Toast.makeText(this, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    openExternalUrl(url)
+                }
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!url.isNullOrBlank() && url != "about:blank") {
+                    hasNetworkError = false
+                }
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                isInitialLoading = false
+                CookieManager.getInstance().flush()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                isInitialLoading = false
+                CookieManager.getInstance().flush()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    isInitialLoading = false
+                    hasNetworkError = true
+                    errorDescription = if (!isNetworkAvailable()) {
+                        "You appear to be offline. Connect to Wi-Fi or mobile data and retry."
+                    } else {
+                        "Unable to reach My Donkey servers (${error?.description ?: "Network error"})."
+                    }
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase() ?: return false
+                val urlStr = uri.toString()
+
+                if (scheme == "http" || scheme == "https") {
+                    if (isTrustedHost(urlStr)) {
+                        return false
+                    }
+                    return if (request.hasGesture()) {
+                        openExternalUrl(urlStr)
+                        true
+                    } else {
+                        true
+                    }
+                }
+
+                if (scheme == "intent") {
+                    runCatching {
+                        val parsed = Intent.parseUri(urlStr, Intent.URI_INTENT_SCHEME)
+                        if (parsed.resolveActivity(packageManager) != null) {
+                            startActivity(parsed)
+                        } else {
+                            val fallbackUrl = parsed.getStringExtra("browser_fallback_url")
+                            if (!fallbackUrl.isNullOrBlank()) openExternalUrl(fallbackUrl)
+                        }
+                    }
+                    return true
+                }
+
+                if (scheme == "mailto" || scheme == "tel" || scheme == "whatsapp") {
+                    openExternalUrl(urlStr)
+                    return true
+                }
+
+                return true
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                loadProgress = newProgress
+                if (newProgress >= 65 && isInitialLoading) {
+                    isInitialLoading = false
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                if (customVideoView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customVideoView = view
+                customViewCallback = callback
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                setSystemBarsVisible(false)
+                if (!isTelevisionDevice()) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            }
+
+            override fun onHideCustomView() {
+                exitFullscreenVideo()
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    handleWebPermissionRequest(request)
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                val chooserIntent = runCatching { fileChooserParams?.createIntent() }.getOrNull()
+                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                return runCatching {
+                    fileChooserLauncher.launch(chooserIntent)
+                    true
+                }.getOrElse {
+                    filePathCallback = null
+                    false
+                }
+            }
+        }
+
+        mainWebView = webView
+        webView.loadUrl(initialUrl)
+        return webView
+    }
+
+    private fun handleWebPermissionRequest(request: PermissionRequest) {
+        val neededPermissions = mutableListOf<String>()
+        val alreadyGranted = mutableListOf<String>()
+
+        for (resource in request.resources) {
+            when (resource) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        alreadyGranted.add(resource)
+                    } else {
+                        neededPermissions.add(Manifest.permission.CAMERA)
+                    }
+                }
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        alreadyGranted.add(resource)
+                    } else {
+                        neededPermissions.add(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> {
+                    alreadyGranted.add(resource)
+                }
+            }
+        }
+
+        if (neededPermissions.isEmpty()) {
+            if (alreadyGranted.isNotEmpty()) {
+                request.grant(alreadyGranted.toTypedArray())
+            } else {
+                request.deny()
+            }
+        } else {
+            pendingPermissionRequest?.deny()
+            pendingPermissionRequest = request
+            permissionLauncher.launch(neededPermissions.toTypedArray())
+        }
+    }
+
+    private fun exitFullscreenVideo() {
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        customVideoView = null
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setSystemBarsVisible(true)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    private fun setSystemBarsVisible(visible: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        if (visible) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }
+    }
+}
+
+@Composable
+private fun MyDonkeyAppScreen(
+    initialUrl: String,
+    isInitialLoading: Boolean,
+    loadProgress: Int,
+    hasNetworkError: Boolean,
+    errorDescription: String,
+    customVideoView: View?,
+    onRetry: () -> Unit,
+    onOpenNetworkSettings: () -> Unit,
+    onCreateMainWebView: (String) -> WebView
+) {
+    val containerModifier = if (customVideoView != null) {
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    } else {
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0C))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    }
+
+    Box(modifier = containerModifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { onCreateMainWebView(initialUrl) }
+        )
+
+        if (customVideoView != null) {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                factory = { context ->
+                    FrameLayout(context).apply {
+                        (customVideoView.parent as? ViewGroup)?.removeView(customVideoView)
+                        addView(
+                            customVideoView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                }
+            )
+        }
+
+        if (hasNetworkError && customVideoView == null) {
+            OfflineOverlay(
+                message = errorDescription,
+                onRetry = onRetry,
+                onOpenNetworkSettings = onOpenNetworkSettings
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isInitialLoading && !hasNetworkError,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            LaunchSplashOverlay(progress = loadProgress)
+        }
+    }
+}
+
+@Composable
+private fun LaunchSplashOverlay(progress: Int) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0C)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 32.dp)
+                .widthIn(max = 320.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.mydonkey_logo),
+                contentDescription = "My Donkey",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .height(72.dp)
+                    .fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+            LinearProgressIndicator(
+                progress = { (progress.coerceIn(10, 100)) / 100f },
+                modifier = Modifier
+                    .width(180.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = Color(0xFFE50914),
+                trackColor = Color.White.copy(alpha = 0.12f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineOverlay(
+    message: String,
+    onRetry: () -> Unit,
+    onOpenNetworkSettings: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0C))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF141418))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.mydonkey_logo),
+                contentDescription = "My Donkey",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(48.dp)
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "Connection Unavailable",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = message,
+                color = Color(0xFFA1A1AA),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFE50914),
+                    contentColor = Color.White
+                )
+            ) {
+                Text(text = "Retry Connection", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenNetworkSettings,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Text(text = "Network Settings", color = Color.White, fontSize = 14.sp)
+            }
+        }
+    }
+}

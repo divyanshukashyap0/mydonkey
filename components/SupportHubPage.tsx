@@ -92,19 +92,7 @@ const SUPPORT_CARDS: SupportCard[] = [
         target: '/adblocker',
         tags: ['adblocker', 'ads', 'popups', 'redirects', 'dns', 'adguard', 'ublock', 'clean', 'privacy']
     },
-    {
-        id: 'user-manual',
-        title: 'Official User Manual',
-        tagline: 'Complete PDF documentation & platform guide',
-        description: 'Download or view the official comprehensive My Donkey guide covering keyboard shortcuts, streaming features, video engine modes, and offline caching.',
-        icon: FileText,
-        badge: 'PDF MANUAL',
-        gradient: 'from-purple-500/20 via-indigo-500/10 to-transparent border-purple-500/30 hover:border-purple-400/60',
-        badgeBg: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
-        actionType: 'pdf',
-        target: '/MyDonkey.pdf',
-        tags: ['manual', 'pdf', 'guide', 'docs', 'documentation', 'keyboard', 'shortcuts', 'instructions']
-    },
+
     {
         id: 'devices',
         title: 'Supported Devices & Smart TV',
@@ -209,7 +197,7 @@ const SupportHubPage: React.FC = () => {
     const filteredCards = useMemo(() => {
         if (!searchQuery.trim()) return SUPPORT_CARDS;
         const q = searchQuery.toLowerCase().trim();
-        return SUPPORT_CARDS.filter(c => 
+        return SUPPORT_CARDS.filter(c =>
             c.title.toLowerCase().includes(q) ||
             c.tagline.toLowerCase().includes(q) ||
             c.description.toLowerCase().includes(q) ||
@@ -264,7 +252,7 @@ const SupportHubPage: React.FC = () => {
                 {/* Hero Header & Search */}
                 <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-red-600/15 via-black to-[#121212] border border-white/10 p-6 sm:p-12 mb-12 shadow-2xl text-center flex flex-col items-center">
                     <div className="absolute top-0 right-1/2 translate-x-1/2 w-[500px] h-[500px] bg-brand-red/10 rounded-full blur-3xl pointer-events-none -mt-32" />
-                    
+
                     <div className="relative z-10 max-w-3xl flex flex-col items-center">
                         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand-red/20 border border-brand-red/30 text-red-400 text-xs font-bold uppercase tracking-wider mb-4">
                             <LifeBuoy size={14} className="animate-spin-slow" />
@@ -406,11 +394,10 @@ const SupportHubPage: React.FC = () => {
                                 <button
                                     key={tab.id}
                                     onClick={() => setSelectedFaqCategory(tab.id)}
-                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition border ${
-                                        selectedFaqCategory === tab.id
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition border ${selectedFaqCategory === tab.id
                                             ? 'bg-brand-red text-white border-brand-red shadow-md shadow-brand-red/20'
                                             : 'bg-white/5 hover:bg-white/10 text-gray-400 border-white/5'
-                                    }`}
+                                        }`}
                                 >
                                     {tab.label}
                                 </button>

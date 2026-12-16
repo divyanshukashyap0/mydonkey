@@ -26,7 +26,6 @@ const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
         { label: 'Sound Enhancements', action: 'sound-enhancements' },
         { label: 'Suggested Adblockers', action: 'adblocker' },
         ...pages.filter(p => p.category === 'Support' && !['Supported Devices', 'Contact Us', 'Help Center'].includes(p.title)).map(p => ({ label: p.title, action: p.id })),
-        { label: 'User Manual', action: '/MyDonkey.pdf' }
       ]
     },
     {

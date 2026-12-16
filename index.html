@@ -33,7 +33,7 @@
         // Allow internal router, hashes, relative paths, javascript:; or blob/data/blank URIs
         if (trimmed === '' || trimmed === 'about:blank' || trimmed === 'javascript:void(0)' || trimmed === 'javascript:;') return true;
         if (trimmed.startsWith('/') || trimmed.startsWith('#') || trimmed.startsWith('./') || trimmed.startsWith('../')) return true;
-        if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return true;
+        if (trimmed.startsWith('blob:') || trimmed.startsWith('data:') || trimmed.startsWith('mydonkey://')) return true;
         
         try {
           var u = new URL(href, window.location.href);

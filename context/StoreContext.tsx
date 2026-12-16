@@ -34,7 +34,8 @@ import {
     deleteUser,
     setPersistence,
     browserLocalPersistence,
-    signInAnonymously
+    signInAnonymously,
+    signInWithCustomToken
 } from 'firebase/auth';
 import {
     collection,
@@ -1092,6 +1093,155 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         try {
             sessionStorage.setItem('mydonkey_google_avatar_enforce', '1');
         } catch {}
+
+        // Inside the My Donkey Android APK, redirect via Chrome Custom Tabs (user's existing signed-in Google Chrome)
+        // instead of an isolated popup window so the user doesn't have to re-enter Google credentials.
+        const androidBridge = typeof window !== 'undefined' ? (window as any).MyDonkeyAndroid : null;
+        const canUseAndroidCustomTab = Boolean(
+            androidBridge?.openAuthTab &&
+            (!androidBridge.canUseCustomTabs || androidBridge.canUseCustomTabs())
+        );
+
+        if (canUseAndroidCustomTab) {
+            const sessionId = Math.floor(100000 + Math.random() * 900000).toString();
+            const targetDevice = 'My Donkey Android App';
+            let created = false;
+
+            try {
+                await setDoc(doc(db, 'qr_sessions', sessionId), {
+                    sessionId,
+                    status: 'pending',
+                    targetDevice,
+                    createdAt: serverTimestamp(),
+                    expiresAt: new Date(Date.now() + 180 * 1000)
+                });
+                created = true;
+            } catch {
+                try {
+                    const createRes = await fetch('/api/approve-qr', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'create', sessionId, targetDevice })
+                    });
+                    if (createRes.ok) created = true;
+                } catch {}
+            }
+
+            if (created) {
+                const handoffUrl = `${window.location.origin}/app-auth?sessionId=${encodeURIComponent(sessionId)}&auto=1`;
+
+                const customToken = await new Promise<string>((resolve, reject) => {
+                    let settled = false;
+                    let returnCheckTimer: ReturnType<typeof setTimeout> | null = null;
+                    const launchedAt = Date.now();
+
+                    const cleanup = () => {
+                        clearTimeout(timeoutTimer);
+                        clearInterval(pollTimer);
+                        if (returnCheckTimer) clearTimeout(returnCheckTimer);
+                        unsubscribe();
+                        window.removeEventListener('mydonkey-app-auth-callback', onAppCallback as EventListener);
+                        document.removeEventListener('visibilitychange', onVisibilityChange);
+                    };
+
+                    const finishResolve = (token: string) => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(token);
+                    };
+
+                    const finishReject = (codeOrMsg: string) => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        const err: any = new Error(codeOrMsg);
+                        if (codeOrMsg === 'auth/popup-closed-by-user') err.code = codeOrMsg;
+                        reject(err);
+                    };
+
+                    const checkServerSession = async (): Promise<boolean> => {
+                        try {
+                            const res = await fetch(`/api/approve-qr?sessionId=${encodeURIComponent(sessionId)}`, {
+                                cache: 'no-store'
+                            });
+                            if (!res.ok) return false;
+                            const data = await res.json();
+                            if (data?.status === 'approved' && data?.customToken) {
+                                finishResolve(data.customToken);
+                                return true;
+                            }
+                            if (data?.status === 'expired') {
+                                finishReject('Sign-in session expired. Please try again.');
+                                return true;
+                            }
+                        } catch {}
+                        return false;
+                    };
+
+                    const onAppCallback = async (evt: CustomEvent) => {
+                        const detail = evt?.detail || {};
+                        if (detail.cancelled) {
+                            finishReject('auth/popup-closed-by-user');
+                            return;
+                        }
+                        if (!detail.sessionId || detail.sessionId === sessionId) {
+                            await checkServerSession();
+                        }
+                    };
+
+                    const onVisibilityChange = () => {
+                        if (document.visibilityState === 'visible' && Date.now() - launchedAt > 1200) {
+                            if (returnCheckTimer) clearTimeout(returnCheckTimer);
+                            returnCheckTimer = setTimeout(async () => {
+                                const approved = await checkServerSession();
+                                if (!approved && !settled) {
+                                    finishReject('auth/popup-closed-by-user');
+                                }
+                            }, 1600);
+                        }
+                    };
+
+                    const timeoutTimer = setTimeout(() => {
+                        finishReject('Google Sign-In timed out. Please try again.');
+                    }, 180000);
+
+                    const unsubscribe = onSnapshot(doc(db, 'qr_sessions', sessionId), (snap) => {
+                        if (!snap.exists()) return;
+                        const data = snap.data();
+                        if (data?.status === 'approved' && data?.customToken) {
+                            finishResolve(data.customToken);
+                        }
+                    }, () => {});
+
+                    const pollTimer = setInterval(() => {
+                        checkServerSession();
+                    }, 2000);
+
+                    window.addEventListener('mydonkey-app-auth-callback', onAppCallback as EventListener);
+                    document.addEventListener('visibilitychange', onVisibilityChange);
+
+                    try {
+                        androidBridge.openAuthTab(handoffUrl);
+                    } catch (err: any) {
+                        finishReject(err?.message || 'Unable to open Google sign in.');
+                    }
+                }).catch((err) => {
+                    try { sessionStorage.removeItem('mydonkey_google_avatar_enforce'); } catch {}
+                    throw err;
+                });
+
+                const cred = await signInWithCustomToken(auth, customToken);
+                const googlePhoto = getGoogleProfilePhoto(cred?.user);
+                if (cred?.user && googlePhoto) {
+                    const targetProfileId = localStorage.getItem('selectedProfileId') || 'main';
+                    updateDoc(doc(db, 'users', cred.user.uid, 'profiles', targetProfileId), {
+                        avatarUrl: googlePhoto
+                    }).catch(() => {});
+                }
+                return;
+            }
+        }
 
         try {
             const cred = await signInWithPopup(auth, provider);

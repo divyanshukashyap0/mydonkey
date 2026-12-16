@@ -14,6 +14,7 @@ import MobileNav from './components/MobileNav';
 import Footer from './components/Footer';
 import InfoPage from './components/InfoPage';
 import MobileScannerPage from './components/MobileScannerPage';
+import AppAuthHandoffPage from './components/AppAuthHandoffPage';
 import AdblockerGuidePage from './components/AdblockerGuidePage';
 import SoundEnhancementsPage from './components/SoundEnhancementsPage';
 import SupportHubPage from './components/SupportHubPage';
@@ -2445,13 +2446,20 @@ const AppRoutes = () => {
                     isLoading ? (
                         <Loader variant="login" />
                     ) : isAlreadyLoggedIn ? (
-                        <Navigate to="/" replace />
+                        <Navigate
+                            to={(() => {
+                                const raw = new URLSearchParams(window.location.search).get('redirect');
+                                return raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';
+                            })()}
+                            replace
+                        />
                     ) : (
                         <LoginPage />
                     )
                 }
             />
             <Route path="/scan" element={<MobileScannerPage />} />
+            <Route path="/app-auth" element={<AppAuthHandoffPage />} />
             <Route path="/adblocker" element={<AdblockerGuidePage />} />
             <Route path="/adblockers" element={<Navigate to="/adblocker" replace />} />
             <Route path="/sound-enhancements" element={<SoundEnhancementsPage />} />
