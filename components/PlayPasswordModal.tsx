@@ -38,7 +38,7 @@ const PlayPasswordModal: React.FC<PlayPasswordModalProps> = ({ contentTitle, onC
 
 
     return (
-        <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[500] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
             <div className={`relative bg-[#181818] border border-white/10 rounded-2xl shadow-2xl w-full max-w-sm p-8 flex flex-col items-center gap-6 ${shake ? 'animate-shake' : ''}`}>
                 {/* Close */}
                 <button

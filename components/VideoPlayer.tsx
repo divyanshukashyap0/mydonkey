@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Hls from 'hls.js';
-import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Settings, SkipForward, ArrowLeft, RotateCcw, RotateCw, Subtitles, Layers, BarChart2, Minimize, Headphones, Check, MessageSquare, Wifi, X, ExternalLink, Scan, Scaling, AlertCircle, RefreshCw, Zap, Sliders, Sparkles, ShieldCheck, ShieldOff, Copy, ChevronDown, ChevronLeft, ChevronRight, Server, Search } from 'lucide-react';
+import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Settings, SkipForward, ArrowLeft, RotateCcw, RotateCw, Subtitles, Layers, BarChart2, Minimize, Headphones, Check, MessageSquare, Wifi, X, ExternalLink, Scan, Scaling, AlertCircle, RefreshCw, Zap, Sliders, Sparkles, ShieldCheck, ShieldOff, Copy, ChevronDown, ChevronLeft, ChevronRight, Server, Search, MousePointer2 } from 'lucide-react';
 import { Content, Season, Episode } from '../types';
 import StatsPanel from './StatsPanel';
 import DrivePlayer from './DrivePlayer';
@@ -183,6 +183,24 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
     const [hasStartedPlaying, setHasStartedPlaying] = useState(false);
     const [isMovieLoading, setIsMovieLoading] = useState(true);
+    const hasAndroidAirMouse = Boolean((window as any).MyDonkeyAndroid?.toggleAirMouse);
+    const [isAirMouseActive, setIsAirMouseActive] = useState<boolean>(() => {
+        try {
+            return Boolean((window as any).MyDonkeyAndroid?.isAirMouseEnabled?.());
+        } catch {
+            return false;
+        }
+    });
+
+    useEffect(() => {
+        if (!hasAndroidAirMouse) return;
+        const onAirMouseChanged = (evt: Event) => {
+            const enabled = Boolean((evt as CustomEvent)?.detail?.enabled);
+            setIsAirMouseActive(enabled);
+        };
+        window.addEventListener('mydonkey-airmouse-changed', onAirMouseChanged);
+        return () => window.removeEventListener('mydonkey-airmouse-changed', onAirMouseChanged);
+    }, [hasAndroidAirMouse]);
 
     const finishLoading = useCallback(() => {
         setIsMovieLoading(false);
@@ -1824,6 +1842,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         window.addEventListener('blur', handleUserActivity);
         window.addEventListener('focus', handleUserActivity);
 
+        const handleSpatialWake = () => resetInactivityTimer();
+        const handleIframeFocusNotice = () => {
+            resetInactivityTimer();
+            showOsd(
+                'Player Frame Selected',
+                'Press Tab to step into internal buttons (Shift+Tab to exit)',
+                'zap'
+            );
+        };
+        window.addEventListener('mydonkey-player-activity', handleSpatialWake);
+        window.addEventListener('mydonkey-iframe-focused', handleIframeFocusNotice);
+
         // Initial timer on mount
         resetInactivityTimer();
 
@@ -1833,9 +1863,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             });
             window.removeEventListener('blur', handleUserActivity);
             window.removeEventListener('focus', handleUserActivity);
+            window.removeEventListener('mydonkey-player-activity', handleSpatialWake);
+            window.removeEventListener('mydonkey-iframe-focused', handleIframeFocusNotice);
             if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
         };
-    }, [resetInactivityTimer]);
+    }, [resetInactivityTimer, showOsd]);
 
     // Unified Fullscreen change listener: sync state & keep container promoted for overlays
     useEffect(() => {
@@ -1905,7 +1937,25 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             }
 
             if (e.key === 'Escape' || e.code === 'Escape') {
-                if (document.fullscreenElement) {
+                if (showEpisodesMenu) {
+                    setShowEpisodesMenu(false);
+                } else if (showSettingsMenu) {
+                    setShowSettingsMenu(false);
+                } else if (document.fullscreenElement) {
+                    toggleFullscreen();
+                } else {
+                    onClose();
+                }
+                return;
+            }
+
+            if (e.key === 'Backspace') {
+                e.preventDefault();
+                if (showEpisodesMenu) {
+                    setShowEpisodesMenu(false);
+                } else if (showSettingsMenu) {
+                    setShowSettingsMenu(false);
+                } else if (document.fullscreenElement) {
                     toggleFullscreen();
                 } else {
                     onClose();
@@ -1967,7 +2017,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [handleSkip, triggerRipple, toggleFullscreen, onClose, cycleBoost, boostLevel, showOsd, isDirectIframeEmbed, resetInactivityTimer]);
+    }, [handleSkip, triggerRipple, toggleFullscreen, onClose, cycleBoost, boostLevel, showOsd, isDirectIframeEmbed, resetInactivityTimer, showEpisodesMenu, showSettingsMenu]);
 
 
     // Resume Logic: Watch for currentUser to populate if it wasn't ready initially
@@ -2220,12 +2270,40 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         }
     }, [content, isTrailer, addToWatchHistory]);
 
+    const handleSelectSuggestedContent = useCallback((nextItem: Content) => {
+        setUpNextCountdown(null);
+        setShowEpisodesMenu(false);
+        setShowSettingsMenu(false);
+        if (onSelectContent) {
+            onSelectContent(nextItem);
+            return;
+        }
+        const targetId = nextItem.id || (nextItem.tmdbId ? `tmdb_${nextItem.tmdbId}` : (nextItem.imdbId ? `imdb_${nextItem.imdbId}` : ''));
+        if (!targetId) return;
+        const titleParam = nextItem.title ? `&title=${encodeURIComponent(nextItem.title)}` : '';
+        navigate(`/watch/${encodeURIComponent(targetId)}?mode=movie${titleParam}`, {
+            state: {
+                item: { ...nextItem, id: targetId, playMode: 'movie' },
+                from: '/'
+            }
+        });
+    }, [onSelectContent, navigate]);
+
+    const handleOpenTheatreFromPlayer = useCallback(() => {
+        const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
+        const posterUrl = content.poster_path || content.poster_path_mobile || '';
+        const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
+        navigate(`/theatre?id=${cid}&type=${isTV ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
+    }, [content, isTV, navigate]);
+
     // TV Series Episode Selection Gate: Ask user to choose an episode BEFORE showing/loading the player screen
     if (needsEpisodeSelection) {
         const bgImage = content.backdrop_path || content.poster_path || '';
         return (
             <div
                 id="video-player-root"
+                role="dialog"
+                aria-modal="true"
                 className="fixed inset-0 z-[100] bg-[#0a0a0b] text-white flex flex-col font-sans overflow-hidden"
             >
                 {/* Subtle Backdrop */}
@@ -2341,6 +2419,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
                                 <button
                                     type="button"
+                                    data-tv-autofocus="true"
                                     onClick={handleResumeLastEpisode}
                                     className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 transition cursor-pointer"
                                 >
@@ -2366,6 +2445,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                         <button
                                             key={ep.id || `gate_ep_${ep.episodeNumber}`}
                                             type="button"
+                                            data-tv-autofocus={!seriesProgress && idx === 0 ? 'true' : undefined}
                                             onClick={() => handleSelectEpisode(currentSeasonIdx, idx)}
                                             className={`w-full text-left p-3 sm:p-4 rounded-2xl flex items-center gap-3.5 sm:gap-4 transition group cursor-pointer border ${isLastWatched
                                                 ? 'bg-brand-red/10 border-brand-red/40 hover:bg-brand-red/15'
@@ -2458,36 +2538,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         );
     }
 
-    const handleSelectSuggestedContent = useCallback((nextItem: Content) => {
-        setUpNextCountdown(null);
-        setShowEpisodesMenu(false);
-        setShowSettingsMenu(false);
-        if (onSelectContent) {
-            onSelectContent(nextItem);
-            return;
-        }
-        const targetId = nextItem.id || (nextItem.tmdbId ? `tmdb_${nextItem.tmdbId}` : (nextItem.imdbId ? `imdb_${nextItem.imdbId}` : ''));
-        if (!targetId) return;
-        const titleParam = nextItem.title ? `&title=${encodeURIComponent(nextItem.title)}` : '';
-        navigate(`/watch/${encodeURIComponent(targetId)}?mode=movie${titleParam}`, {
-            state: {
-                item: { ...nextItem, id: targetId, playMode: 'movie' },
-                from: '/'
-            }
-        });
-    }, [onSelectContent, navigate]);
-
-    const handleOpenTheatreFromPlayer = useCallback(() => {
-        const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
-        const posterUrl = content.poster_path || content.poster_path_mobile || '';
-        const theatreTitle = (content.title && content.title !== 'undefined' && content.title !== 'null') ? `&title=${encodeURIComponent(content.title)}` : '';
-        navigate(`/theatre?id=${cid}&type=${isTV ? 'tv' : 'movie'}${theatreTitle}&poster=${encodeURIComponent(posterUrl)}`, { state: { content } });
-    }, [content, isTV, navigate]);
-
     // Final Main Render
     return (
         <div
             id="video-player-root"
+            role="dialog"
+            aria-modal="true"
             ref={playerContainerRef}
             onPointerMove={resetInactivityTimer}
             onMouseMove={resetInactivityTimer}
@@ -2544,6 +2600,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                 <iframe
                                     key={`embed-${content.id}`}
                                     ref={embedIframeRef}
+                                    tabIndex={0}
+                                    data-tv-focusable="true"
+                                    data-tv-autofocus="true"
                                     width="100%"
                                     height="100%"
                                     className="w-full h-full relative z-[30] border-0 block"
@@ -2661,7 +2720,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
             {/* Common Overlays (Error, Skip Intro, Stats) */}
             {playbackError && (
-                <div className="fixed inset-0 z-[250] bg-[#0a0a0d]/95 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center animate-in fade-in">
+                <div role="dialog" aria-modal="true" className="fixed inset-0 z-[250] bg-[#0a0a0d]/95 backdrop-blur-xl flex flex-col items-center justify-center p-5 text-center animate-in fade-in">
                     <div className="w-full max-w-md bg-[#121318] border border-white/15 rounded-3xl p-6 sm:p-8 shadow-[0_25px_80px_rgba(0,0,0,0.9)] ring-1 ring-white/10">
                         <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-brand-red/15 border border-brand-red/30 flex items-center justify-center text-brand-red">
                             <AlertCircle size={28} />
@@ -2739,6 +2798,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             {!showControls && (isDirectIframeEmbed || isDriveVideo) && (
                 <button
                     type="button"
+                    tabIndex={-1}
+                    data-tv-skip="true"
                     aria-label="Show player controls"
                     onPointerMove={resetInactivityTimer}
                     onMouseEnter={resetInactivityTimer}
@@ -2755,11 +2816,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
             {/* Clean Full-Width Responsive Top Bar */}
             <header
+                data-tv-focus-group="true"
                 onPointerMove={resetInactivityTimer}
                 onMouseMove={resetInactivityTimer}
                 className={`vp-top-bar absolute top-0 left-0 right-0 z-[300] px-safe px-2.5 sm:px-4 md:px-6 pt-2.5 sm:pt-3.5 pb-6 bg-gradient-to-b from-black/90 via-black/45 to-transparent select-none transition-all duration-300 ${!isMobileSplitMode ? 'pt-safe' : ''} ${showControls
                     ? 'opacity-100 translate-y-0 pointer-events-auto'
-                    : 'opacity-0 -translate-y-2 pointer-events-none'
+                    : 'opacity-0 focus-within:opacity-100 focus-within:translate-y-0 focus-within:pointer-events-auto -translate-y-2 pointer-events-none'
                     }`}
             >
                 <div className="flex items-center justify-between gap-2 w-full max-w-7xl mx-auto">
@@ -2782,6 +2844,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
                         <button
                             type="button"
+                            tabIndex={!isTV ? -1 : undefined}
+                            data-tv-skip={!isTV ? 'true' : undefined}
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -2803,6 +2867,29 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
                     {/* RIGHT: Compact Action Cluster (No overflow on smartphones) */}
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        {/* Android APK Air-Mouse Cursor Toggle (allows clicking Nxsha server/subtitles/quality via TV remote D-pad) */}
+                        {hasAndroidAirMouse && (
+                            <button
+                                type="button"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    try {
+                                        (window as any).MyDonkeyAndroid?.toggleAirMouse?.();
+                                    } catch { }
+                                }}
+                                className={`h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full border backdrop-blur-md text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all shadow-lg active:scale-95 ${isAirMouseActive
+                                    ? 'bg-brand-red border-red-400 text-white shadow-brand-red/40'
+                                    : 'bg-black/60 hover:bg-white/20 border-white/15 text-white'
+                                    }`}
+                                title="Toggle TV Remote Mouse Pointer (Menu or Hold OK)"
+                                aria-label="Toggle Air-Mouse Cursor"
+                            >
+                                <MousePointer2 size={14} className="shrink-0" />
+                                <span className="whitespace-nowrap">{isAirMouseActive ? 'Cursor ON' : 'Mouse'}</span>
+                            </button>
+                        )}
+
                         {/* TV Episodes Pill (Single clean button replaces separate Season + Episode pills) */}
                         {isTV && (
                             <button
@@ -2936,9 +3023,10 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             {/* Clean Bottom Controls Bar (Native / Direct / YouTube players) */}
             {!isDriveVideo && !isDirectIframeEmbed && !showContentLoader && (
                 <div
+                    data-tv-focus-group="true"
                     onPointerMove={resetInactivityTimer}
                     onMouseMove={resetInactivityTimer}
-                    className={`vp-controls-bar absolute bottom-0 left-0 right-0 z-[200] px-safe px-3 sm:px-5 md:px-8 pt-10 ${isMobileSplitMode ? 'pb-2' : 'pb-safe pb-3 sm:pb-4 md:pb-5'} bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-all duration-300 pointer-events-none ${showControls ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+                    className={`vp-controls-bar absolute bottom-0 left-0 right-0 z-[200] px-safe px-3 sm:px-5 md:px-8 pt-10 ${isMobileSplitMode ? 'pb-2' : 'pb-safe pb-3 sm:pb-4 md:pb-5'} bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-all duration-300 pointer-events-none ${showControls ? 'opacity-100 translate-y-0' : 'opacity-0 focus-within:opacity-100 focus-within:translate-y-0 translate-y-4'}`}
                 >
                     <div className="w-full max-w-5xl mx-auto pointer-events-auto flex flex-col gap-1.5 sm:gap-2.5">
                         {/* Timeline Scrubber (supports real-time touch drag scrubbing on mobile) */}
@@ -2948,7 +3036,33 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                             </span>
 
                             <div
-                                className="flex-1 relative cursor-pointer flex items-center h-9 sm:h-8 touch-none select-none"
+                                role="slider"
+                                tabIndex={0}
+                                aria-label="Seek timeline"
+                                aria-valuemin={0}
+                                aria-valuemax={Math.round(duration || 0)}
+                                aria-valuenow={Math.round(currentTime || 0)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'ArrowLeft') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleSkip(-10);
+                                        triggerRipple('left', 10);
+                                        resetInactivityTimer();
+                                    } else if (e.key === 'ArrowRight') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleSkip(10);
+                                        triggerRipple('right', 10);
+                                        resetInactivityTimer();
+                                    } else if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        togglePlayState();
+                                        resetInactivityTimer();
+                                    }
+                                }}
+                                className="flex-1 relative cursor-pointer flex items-center h-9 sm:h-8 touch-none select-none rounded-full"
                                 onClick={handleSeek}
                                 onPointerDown={(e) => {
                                     e.stopPropagation();
@@ -2996,6 +3110,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                             <div className="flex items-center gap-1 sm:gap-2">
                                 <button
                                     type="button"
+                                    data-tv-autofocus={!isDirectIframeEmbed && !isDriveVideo ? 'true' : undefined}
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         togglePlayState();
@@ -3053,7 +3168,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                     >
                                         {isMuted ? <VolumeX size={19} className="text-red-500" /> : volume > 50 ? <Volume2 size={19} /> : <Volume1 size={19} />}
                                     </button>
-                                    <div className="hidden md:flex w-0 group-hover/vol:w-24 overflow-hidden transition-all duration-300 items-center pr-2">
+                                    <div className="hidden md:flex w-0 group-hover/vol:w-24 group-focus-within/vol:w-24 overflow-hidden transition-all duration-300 items-center pr-2">
                                         <input
                                             type="range"
                                             min="0"
@@ -3147,6 +3262,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             {(isDirectIframeEmbed || isDriveVideo) && (
                 <button
                     type="button"
+                    data-tv-focus-group="true"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                         e.stopPropagation();
@@ -3210,6 +3326,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             {/* Unified Responsive Settings Sheet (Native / Direct / YouTube players) */}
             {showSettingsMenu && !isDriveVideo && !isDirectIframeEmbed && (
                 <div
+                    role="dialog"
+                    aria-modal="true"
                     className="fixed inset-0 z-[500] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
                     onClick={() => setShowSettingsMenu(false)}
                 >
@@ -3499,6 +3617,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             {/* Season & Episodes Popup Modal (Bottom Sheet on Mobile) */}
             {showEpisodesMenu && isTV && (
                 <div
+                    role="dialog"
+                    aria-modal="true"
                     className="fixed inset-0 z-[500] bg-black/85 backdrop-blur-xl flex items-end sm:items-center justify-center p-0 sm:p-6 animate-in fade-in duration-200"
                     onClick={() => setShowEpisodesMenu(false)}
                 >

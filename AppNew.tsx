@@ -78,7 +78,7 @@ const MainLayout = () => {
 
     useEffect(() => {
         return initTvSpatialNavigation();
-    }, []);
+    }, [isTv, location.search]);
 
     // Preserve previous tab and URL when entering modal routes (/browse/ or /watch/)
     const lastActiveTabRef = useRef<string>('home');

@@ -223,6 +223,8 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
 
                                     <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
                                         <button
+                                            tabIndex={-1}
+                                            data-tv-skip="true"
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 if (onPlay) {
@@ -240,6 +242,8 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
                                         {!isTv && (
                                             <>
                                                 <button
+                                                    tabIndex={-1}
+                                                    data-tv-skip="true"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         toggleWatchlist(item.id);
@@ -251,6 +255,8 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
                                                     {isAdded ? <Check size={14} className="text-green-400" /> : <Plus size={14} />}
                                                 </button>
                                                 <button
+                                                    tabIndex={-1}
+                                                    data-tv-skip="true"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         toggleLike(item.id);

@@ -400,6 +400,8 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
                 <>
                     <button
                         onClick={goPrev}
+                        tabIndex={-1}
+                        data-tv-skip="true"
                         aria-label="Previous slide"
                         className="absolute left-3 md:left-6 top-1/2 -translate-y-1/2 z-50 bg-black/40 border border-white/20 p-2 md:p-3 rounded-full text-white hover:bg-white/10 transition opacity-0 group-hover:opacity-100 focus:opacity-100 hidden md:flex items-center justify-center"
                     >
@@ -407,6 +409,8 @@ const HeroBanner: React.FC<HeroBannerProps> = ({ item, items, onDetails, onPlay 
                     </button>
                     <button
                         onClick={goNext}
+                        tabIndex={-1}
+                        data-tv-skip="true"
                         aria-label="Next slide"
                         className="absolute right-3 md:right-6 top-1/2 -translate-y-1/2 z-50 bg-black/40 border border-white/20 p-2 md:p-3 rounded-full text-white hover:bg-white/10 transition opacity-0 group-hover:opacity-100 focus:opacity-100 hidden md:flex items-center justify-center"
                     >

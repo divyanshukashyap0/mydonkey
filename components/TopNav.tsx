@@ -370,7 +370,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                     key={item.id}
                                     onClick={() => handleNavClick(item.id)}
                                     aria-current={isActive ? 'page' : undefined}
-                                    className={`text-xs xl:text-sm font-bold transition-all duration-300 relative px-3 py-1.5 xl:px-4 xl:py-2 rounded-full overflow-hidden group shrink-0 whitespace-nowrap cursor-pointer
+                                    className={`text-xs xl:text-sm font-bold transition-all duration-300 relative px-3 py-1.5 xl:px-4 xl:py-2 rounded-full group shrink-0 whitespace-nowrap cursor-pointer
                                         ${isActive
                                             ? 'bg-white text-black font-extrabold shadow-[0_0_20px_rgba(255,255,255,0.5)] scale-105 border-2 border-brand-red ring-2 ring-brand-red/40'
                                             : 'bg-white/5 text-gray-300 border border-white/10 hover:bg-white/10 hover:border-white/30 hover:text-white hover:shadow-[0_0_15px_rgba(255,255,255,0.1)] hover:scale-105'
@@ -671,7 +671,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
             {/* Mobile Sidebar Navigation */}
             {
                 isMobileMenuOpen && (
-                    <div className="fixed inset-0 z-[200] lg:hidden animate-in fade-in duration-200">
+                    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[200] lg:hidden animate-in fade-in duration-200">
                         <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
                         <div className="absolute right-0 top-0 bottom-0 w-[84%] max-w-sm bg-[#09090d]/95 backdrop-blur-2xl border-l border-white/10 px-6 pt-safe pb-safe flex flex-col shadow-2xl overflow-y-auto overscroll-contain animate-in slide-in-from-right duration-250">
                             <div className="flex justify-between items-center py-5 mb-4 border-b border-white/10">

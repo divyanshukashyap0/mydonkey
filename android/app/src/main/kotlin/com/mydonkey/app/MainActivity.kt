@@ -18,9 +18,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Rational
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -51,18 +57,23 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,20 +82,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -118,7 +133,20 @@ class MainActivity : ComponentActivity() {
     private var pendingPermissionRequest: PermissionRequest? = null
 
     private var customVideoView by mutableStateOf<View?>(null)
+    private var customVideoHostView: FrameLayout? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var isAirMouseEnabled by mutableStateOf(false)
+    private var airMouseX by mutableFloatStateOf(0f)
+    private var airMouseY by mutableFloatStateOf(0f)
+    private var airMouseClicking by mutableStateOf(false)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dpadCenterLongPressHandled = false
+    private val dpadCenterLongPressRunnable = Runnable {
+        dpadCenterLongPressHandled = true
+        toggleAirMouseMode(showToast = true)
+    }
 
     private var isInitialLoading by mutableStateOf(true)
     private var loadProgress by mutableIntStateOf(0)
@@ -196,6 +224,26 @@ class MainActivity : ComponentActivity() {
         fun canUseCustomTabs(): Boolean = !isTelevisionDevice()
 
         @JavascriptInterface
+        fun isAirMouseEnabled(): Boolean = isAirMouseEnabled
+
+        @JavascriptInterface
+        fun toggleAirMouse(): Boolean {
+            runOnUiThread {
+                toggleAirMouseMode(showToast = true)
+            }
+            return !isAirMouseEnabled
+        }
+
+        @JavascriptInterface
+        fun setAirMouseEnabled(enabled: Boolean) {
+            runOnUiThread {
+                if (isAirMouseEnabled != enabled) {
+                    toggleAirMouseMode(showToast = true)
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun openAuthTab(url: String) {
             if (!isTrustedHost(url) || !url.startsWith("https://")) return
             runOnUiThread {
@@ -243,6 +291,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    isAirMouseEnabled -> toggleAirMouseMode(showToast = false)
                     customVideoView != null -> exitFullscreenVideo()
                     mainWebView?.canGoBack() == true -> mainWebView?.goBack()
                     else -> {
@@ -266,6 +315,11 @@ class MainActivity : ComponentActivity() {
                 hasNetworkError = hasNetworkError,
                 errorDescription = errorDescription,
                 customVideoView = customVideoView,
+                isAirMouseEnabled = isAirMouseEnabled,
+                airMouseX = airMouseX,
+                airMouseY = airMouseY,
+                airMouseClicking = airMouseClicking,
+                onCustomVideoHostReady = { host -> customVideoHostView = host },
                 onRetry = { retryLoad() },
                 onOpenNetworkSettings = {
                     runCatching {
@@ -341,7 +395,226 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun getActiveCursorTargetView(): View? {
+        return customVideoHostView ?: mainWebView
+    }
+
+    private fun toggleAirMouseMode(showToast: Boolean) {
+        val next = !isAirMouseEnabled
+        isAirMouseEnabled = next
+        if (next) {
+            val target = getActiveCursorTargetView()
+            val w = (target?.width ?: window.decorView.width).coerceAtLeast(1)
+            val h = (target?.height ?: window.decorView.height).coerceAtLeast(1)
+            if (airMouseX <= 0f || airMouseY <= 0f || airMouseX >= w || airMouseY >= h) {
+                airMouseX = w / 2f
+                airMouseY = h / 2f
+            }
+            dispatchAirMouseHover(target)
+            if (showToast) {
+                Toast.makeText(
+                    this,
+                    "Air-Mouse ON: D-pad moves pointer, OK clicks, Menu/Back exits",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            if (showToast) {
+                Toast.makeText(this, "Air-Mouse OFF", Toast.LENGTH_SHORT).show()
+            }
+        }
+        mainWebView?.post {
+            mainWebView?.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('mydonkey-airmouse-changed', { detail: { enabled: $next } }));",
+                null
+            )
+        }
+    }
+
+    private fun dispatchAirMouseHover(target: View?) {
+        val view = target ?: return
+        val now = SystemClock.uptimeMillis()
+        val hover = MotionEvent.obtain(
+            now,
+            now,
+            MotionEvent.ACTION_HOVER_MOVE,
+            airMouseX,
+            airMouseY,
+            0
+        ).apply {
+            source = InputDevice.SOURCE_MOUSE
+        }
+        view.dispatchGenericMotionEvent(hover)
+        hover.recycle()
+    }
+
+    private fun dispatchAirMouseScroll(target: View?, vScrollDelta: Float) {
+        val view = target ?: return
+        val now = SystemClock.uptimeMillis()
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_MOUSE
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                x = airMouseX
+                y = airMouseY
+                setAxisValue(MotionEvent.AXIS_VSCROLL, vScrollDelta)
+            }
+        )
+        val scroll = MotionEvent.obtain(
+            now,
+            now,
+            MotionEvent.ACTION_SCROLL,
+            1,
+            props,
+            coords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_MOUSE,
+            0
+        )
+        view.dispatchGenericMotionEvent(scroll)
+        scroll.recycle()
+    }
+
+    private fun dispatchAirMouseClick() {
+        val view = getActiveCursorTargetView() ?: return
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(
+            downTime,
+            downTime,
+            MotionEvent.ACTION_DOWN,
+            airMouseX,
+            airMouseY,
+            0
+        ).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        val up = MotionEvent.obtain(
+            downTime,
+            downTime + 35L,
+            MotionEvent.ACTION_UP,
+            airMouseX,
+            airMouseY,
+            0
+        ).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        view.dispatchTouchEvent(down)
+        view.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+
+        airMouseClicking = true
+        mainHandler.postDelayed({ airMouseClicking = false }, 160L)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+
+        // Hardware Menu / Info / Top-Menu / F2 toggles Air-Mouse Cursor cleanly from any TV remote
+        if (keyCode == KeyEvent.KEYCODE_MENU ||
+            keyCode == KeyEvent.KEYCODE_INFO ||
+            keyCode == KeyEvent.KEYCODE_MEDIA_TOP_MENU ||
+            keyCode == KeyEvent.KEYCODE_BOOKMARK ||
+            keyCode == KeyEvent.KEYCODE_F2
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                toggleAirMouseMode(showToast = true)
+            }
+            return true
+        }
+
+        // Long-press OK / Enter toggles Air-Mouse ON/OFF so standard 4-button remotes can toggle without Menu key
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) {
+                    dpadCenterLongPressHandled = false
+                    mainHandler.removeCallbacks(dpadCenterLongPressRunnable)
+                    mainHandler.postDelayed(dpadCenterLongPressRunnable, 550L)
+                }
+                if (isAirMouseEnabled) {
+                    return true
+                }
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                mainHandler.removeCallbacks(dpadCenterLongPressRunnable)
+                if (dpadCenterLongPressHandled) {
+                    dpadCenterLongPressHandled = false
+                    return true
+                }
+                if (isAirMouseEnabled) {
+                    dispatchAirMouseClick()
+                    return true
+                }
+            }
+        }
+
+        if (isAirMouseEnabled) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val target = getActiveCursorTargetView()
+                        val w = (target?.width ?: window.decorView.width).toFloat().coerceAtLeast(100f)
+                        val h = (target?.height ?: window.decorView.height).toFloat().coerceAtLeast(100f)
+                        val baseStep = resources.displayMetrics.density * 13f
+                        val accel = 1f + (event.repeatCount.coerceAtMost(12) * 0.22f)
+                        val step = baseStep * accel
+
+                        var nextX = airMouseX
+                        var nextY = airMouseY
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (airMouseY <= 8f) dispatchAirMouseScroll(target, 1.5f)
+                                nextY -= step
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (airMouseY >= h - 8f) dispatchAirMouseScroll(target, -1.5f)
+                                nextY += step
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT -> nextX -= step
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> nextX += step
+                        }
+                        airMouseX = nextX.coerceIn(2f, w - 2f)
+                        airMouseY = nextY.coerceIn(2f, h - 2f)
+                        dispatchAirMouseHover(target)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_UP,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        dispatchAirMouseScroll(getActiveCursorTargetView(), 2.5f)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_PAGE_DOWN,
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        dispatchAirMouseScroll(getActiveCursorTargetView(), -2.5f)
+                    }
+                    return true
+                }
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(dpadCenterLongPressRunnable)
         mainWebView?.apply {
             stopLoading()
             destroy()
@@ -709,6 +982,7 @@ class MainActivity : ComponentActivity() {
     private fun exitFullscreenVideo() {
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
+        customVideoHostView = null
         customVideoView = null
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setSystemBarsVisible(true)
@@ -743,6 +1017,11 @@ private fun MyDonkeyAppScreen(
     hasNetworkError: Boolean,
     errorDescription: String,
     customVideoView: View?,
+    isAirMouseEnabled: Boolean,
+    airMouseX: Float,
+    airMouseY: Float,
+    airMouseClicking: Boolean,
+    onCustomVideoHostReady: (FrameLayout?) -> Unit,
     onRetry: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onCreateMainWebView: (String) -> WebView
@@ -779,8 +1058,19 @@ private fun MyDonkeyAppScreen(
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                         )
+                        onCustomVideoHostReady(this)
                     }
                 }
+            )
+        } else {
+            onCustomVideoHostReady(null)
+        }
+
+        if (isAirMouseEnabled) {
+            AirMouseCursorOverlay(
+                xPx = airMouseX,
+                yPx = airMouseY,
+                clicking = airMouseClicking
             )
         }
 
@@ -798,6 +1088,70 @@ private fun MyDonkeyAppScreen(
             exit = fadeOut()
         ) {
             LaunchSplashOverlay(progress = loadProgress)
+        }
+    }
+}
+
+@Composable
+private fun AirMouseCursorOverlay(
+    xPx: Float,
+    yPx: Float,
+    clicking: Boolean
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Mode hint badge at top center
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE50914))
+            )
+            Text(
+                text = "Air-Mouse · D-Pad Move · OK Click · Back Exit",
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        // High-contrast pointer centered at (xPx, yPx)
+        val radiusPx = if (clicking) 14 else 18
+        val cursorSize = if (clicking) 22.dp else 28.dp
+        Box(
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        (xPx - radiusPx).roundToInt(),
+                        (yPx - radiusPx).roundToInt()
+                    )
+                }
+                .size(cursorSize)
+                .shadow(10.dp, CircleShape, ambientColor = Color(0xFFE50914), spotColor = Color(0xFFE50914))
+                .clip(CircleShape)
+                .background(
+                    if (clicking) Color(0xFFE50914).copy(alpha = 0.55f)
+                    else Color.Black.copy(alpha = 0.35f)
+                )
+                .border(2.5.dp, Color.White, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE50914))
+            )
         }
     }
 }

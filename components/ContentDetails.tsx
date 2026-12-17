@@ -214,11 +214,25 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
         }
     }, [content.id]);
 
-    // Close on Escape key
+    // Close on Escape or Backspace (outside inputs)
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 handleClose();
+                return;
+            }
+            if (e.key === 'Backspace') {
+                const target = e.target as HTMLElement | null;
+                const isEditable = target && (
+                    target.tagName === 'INPUT' ||
+                    target.tagName === 'TEXTAREA' ||
+                    target.tagName === 'SELECT' ||
+                    target.isContentEditable
+                );
+                if (!isEditable) {
+                    e.preventDefault();
+                    handleClose();
+                }
             }
         };
         window.addEventListener('keydown', handleKeyDown);
@@ -330,6 +344,8 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
 
     return (
         <div
+            role="dialog"
+            aria-modal="true"
             className="fixed inset-0 z-[200] w-full h-full bg-[#121212] flex flex-col overflow-hidden animate-in fade-in duration-200 transition-transform"
             style={mobileDragY > 0 ? { transform: `translate3d(0, ${mobileDragY}px, 0)`, transition: 'none' } : undefined}
         >
@@ -474,6 +490,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                         <div className="grid grid-cols-2 gap-3 mt-1">
                             {isPlayable ? (
                                 <button
+                                    data-tv-autofocus="true"
                                     onClick={() => { onPlay(content, 'movie'); }}
                                     className="bg-white text-black py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:bg-gray-200 transition active:scale-95 shadow-lg"
                                 >
@@ -489,6 +506,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
 
                             {content.youtubeId && (
                                 <button
+                                    data-tv-autofocus={!isPlayable ? 'true' : undefined}
                                     onClick={() => { onPlay(content, 'trailer'); }}
                                     className={`py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition active:scale-95 ${!(isPlayable && isSingleVideoType) ? 'bg-white text-black hover:bg-gray-200' : 'bg-gray-800/80 hover:bg-gray-800 text-white'}`}
                                 >
@@ -622,6 +640,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                             <div className="flex flex-wrap items-center gap-4">
                                 {isPlayable ? (
                                     <button
+                                        data-tv-autofocus="true"
                                         onClick={() => { onPlay(content, 'movie'); }}
                                         className="bg-white text-black px-8 py-3.5 rounded-xl font-bold text-lg flex items-center gap-2 hover:bg-gray-200 transition-all hover:scale-105 active:scale-95 shadow-2xl"
                                     >
@@ -638,6 +657,7 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
 
                                 {content.youtubeId && (
                                     <button
+                                        data-tv-autofocus={!isPlayable ? 'true' : undefined}
                                         onClick={() => { onPlay(content, 'trailer'); }}
                                         className={`px-8 py-3.5 rounded-xl font-bold text-lg flex items-center gap-2 transition-all hover:scale-105 active:scale-95 shadow-xl ${!(isPlayable && isSingleVideoType) ? 'bg-white text-black hover:bg-gray-200' : 'bg-gray-600/60 hover:bg-gray-600 text-white backdrop-blur-md'}`}
                                     >

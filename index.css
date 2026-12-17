@@ -28,12 +28,55 @@ label {
   outline-offset: 2px;
 }
 
-/* High-contrast TV D-pad focus highlight */
+/* Prevent Caret Browsing / text cursor on non-editable text & buttons so keyboard arrows move between buttons only */
+body *:not(input):not(textarea):not(select):not([contenteditable="true"]) {
+  caret-color: transparent;
+}
+
+button,
+a,
+[role="button"],
+[data-tv-focusable="true"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:focus-visible,
+[data-kbd-focused="true"],
 html.tv-mode :focus-visible,
 [data-tv-focusable="true"]:focus-visible {
-  outline: 3px solid #ffffff !important;
+  outline: 3.5px solid #ffffff !important;
   outline-offset: 3px !important;
-  box-shadow: 0 0 0 5px rgba(229, 9, 20, 0.8), 0 12px 30px rgba(0, 0, 0, 0.85) !important;
+  box-shadow:
+    0 0 0 6px #e50914,
+    0 0 26px 6px rgba(229, 9, 20, 0.95),
+    0 0 46px 4px rgba(255, 255, 255, 0.5) !important;
+  filter: brightness(1.18) !important;
+  scale: 1.06 !important;
+  z-index: 40 !important;
+  transition: scale 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease !important;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  scale: 1.01 !important;
+  outline: 3px solid #ffffff !important;
+  outline-offset: 2px !important;
+  box-shadow:
+    0 0 0 5px #e50914,
+    0 0 22px 4px rgba(229, 9, 20, 0.85) !important;
+}
+
+iframe[data-kbd-focused="true"],
+iframe:focus-visible {
+  scale: 1 !important;
+  outline: 4px solid #e50914 !important;
+  outline-offset: -4px !important;
+  box-shadow:
+    inset 0 0 0 3px #ffffff,
+    inset 0 0 28px rgba(229, 9, 20, 0.9) !important;
+  filter: none !important;
 }
 
 @layer components {

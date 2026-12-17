@@ -89,6 +89,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                 {/* Navigation Buttons */}
                 <button
                     onClick={() => scroll('left')}
+                    tabIndex={-1}
+                    data-tv-skip="true"
                     aria-label="Scroll left"
                     className={`absolute left-2 md:left-3 top-1/2 -translate-y-1/2 ${
                         size === 'mid' ? 'w-9 h-9 md:w-10 md:h-10' : 'w-10 h-10 md:w-11 md:h-11'
@@ -98,6 +100,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                 </button>
                 <button
                     onClick={() => scroll('right')}
+                    tabIndex={-1}
+                    data-tv-skip="true"
                     aria-label="Scroll right"
                     className={`absolute right-2 md:right-3 top-1/2 -translate-y-1/2 ${
                         size === 'mid' ? 'w-9 h-9 md:w-10 md:h-10' : 'w-10 h-10 md:w-11 md:h-11'
@@ -108,7 +112,7 @@ const ContentRail: React.FC<ContentRailProps> = ({
 
                 <div
                     ref={scrollRef}
-                    className={`flex overflow-x-auto ${size === 'mid' ? 'px-0 gap-2.5 md:gap-3.5' : 'px-4 md:px-12 gap-2.5 sm:gap-3 md:gap-4'} no-scrollbar touch-pan-rail snap-x snap-proximity md:snap-none py-1.5 md:py-2.5`}
+                    className={`flex overflow-x-auto ${size === 'mid' ? 'px-0 gap-2.5 md:gap-3.5' : 'px-4 md:px-12 gap-2.5 sm:gap-3 md:gap-4'} no-scrollbar touch-pan-rail snap-x snap-proximity md:snap-none py-3 md:py-4`}
                 >
                     {(!items || items.length === 0) ? (
                         <div className="text-gray-500 text-sm italic p-4">No content available.</div>
@@ -250,6 +254,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                             <div className="flex items-center gap-2 mb-3">
                                                 {/* Primary Play / Resume Action */}
                                                 <button
+                                                    tabIndex={-1}
+                                                    data-tv-skip="true"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         if (onPlay) {
@@ -274,6 +280,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                                     <>
                                                         {/* Add to My List Button */}
                                                         <button
+                                                            tabIndex={-1}
+                                                            data-tv-skip="true"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 toggleWatchlist(item.id);
@@ -287,6 +295,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
 
                                                         {/* Like Button */}
                                                         <button
+                                                            tabIndex={-1}
+                                                            data-tv-skip="true"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 toggleLike(item.id);
@@ -324,6 +334,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                         {/* User Corner Remove Button (e.g. for Continue Watching) */}
                                         {onRemoveItem && (
                                             <button
+                                                tabIndex={-1}
+                                                data-tv-skip="true"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     onRemoveItem(item);
@@ -339,6 +351,8 @@ const ContentRail: React.FC<ContentRailProps> = ({
                                         {/* Admin Corner Delete Button on Hover */}
                                         {isAdmin && !onRemoveItem && (
                                             <button
+                                                tabIndex={-1}
+                                                data-tv-skip="true"
                                                 onClick={async (e) => {
                                                     e.stopPropagation();
                                                     if (window.confirm(`Admin: Remove "${item.title}" from the platform?\n\nThis will immediately remove this content and its poster from the platform.`)) {
