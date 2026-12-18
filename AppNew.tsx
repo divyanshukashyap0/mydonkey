@@ -38,7 +38,8 @@ import { buildEmbedUrl, parseEmbedContentType, extractDriveId, hasDriveSource, i
 import { getSeriesEpisodeProgress } from './utils/episodeProgress';
 import Pagination from './components/Pagination';
 import GenrePreferenceModal from './components/GenrePreferenceModal';
-import PersonalizeBanner from './components/PersonalizeBanner';
+import PickForTonightSection from './components/pickForTonight/PickForTonightSection';
+import { deduplicateContentList, isContentSeen, markContentSeen } from './utils/contentDedup';
 import { PaginatedMediaGrid } from './components/PaginatedMediaGrid';
 import {
     getPersonalizedRecommendations,
@@ -1028,10 +1029,10 @@ const MainLayout = () => {
         return [];
     }, [currentProfile?.favoriteGenres, currentUser?.favoriteGenres]);
 
-    // Home Page Suggestions Scope: ONLY Indian movies, Indian TV shows, and Marvel movies
+    // Home Page Suggestions Scope: ONLY Indian movies, Indian TV shows, and Marvel movies (deduplicated)
     const homeFilteredContent = useMemo(() => {
         if (!content) return [];
-        return content.filter(isIndianOrMarvelContent);
+        return deduplicateContentList(content.filter(isIndianOrMarvelContent));
     }, [content]);
 
     // Personalized Recommendations for Home Tab (Exclusively Indian & Marvel)
@@ -1192,17 +1193,14 @@ const MainLayout = () => {
     }, [content.length]);
 
     const randomizedHomeHeroes = useMemo<Content[]>(() => {
-        const seenIds = new Set<string>();
-        const seenTitles = new Set<string>();
+        const seenHeroKeys = new Set<string>();
         const pool: Content[] = [];
 
         const pushUnique = (item?: Content | null) => {
             if (!item) return;
             if (!(item.backdrop_path || item.poster_path)) return;
-            const normTitle = (item.title || '').toLowerCase().trim();
-            if (seenIds.has(item.id) || (normTitle && seenTitles.has(normTitle))) return;
-            seenIds.add(item.id);
-            if (normTitle) seenTitles.add(normTitle);
+            if (isContentSeen(item, seenHeroKeys)) return;
+            markContentSeen(item, seenHeroKeys);
             pool.push(item);
         };
 
@@ -1573,8 +1571,8 @@ const MainLayout = () => {
         setShowAnimeIntro(false);
     }, []);
 
-    // Helper to render sections for a given scope
-    const renderSections = (scope: 'home' | 'tv' | 'movie') => {
+    // Helper to resolve deduplicated section rails for a given scope
+    const resolveSectionRails = useCallback((scope: 'home' | 'tv' | 'movie', topRailSeenKeys?: Set<string>) => {
         const scopeContent = scope === 'home' ? homeFilteredContent : (scope === 'movie' ? movies : (scope === 'tv' ? tvShows : content));
 
         let seenMarvelSection = false;
@@ -1582,16 +1580,10 @@ const MainLayout = () => {
             .filter(s => s.enabled && s.scopes?.includes(scope))
             .filter(s => {
                 const titleLower = (s.title || '').toLowerCase();
-                // Never render Marvel Saga / Series
                 if (titleLower.includes('marvel') && (titleLower.includes('saga') || titleLower.includes('series'))) {
                     return false;
                 }
                 if (scope === 'home') {
-                    // Curated sections on Home:
-                    // 1. Trending Now in India
-                    // 2. Bollywood & Hindi Movies / Indian Blockbusters
-                    // 3. Marvel Cinematic Universe
-                    // 4. Top Indian Web Series
                     const isMarvel = titleLower.includes('marvel') || s.tagFilter?.toLowerCase() === 'marvel';
                     const isBollywood = titleLower.includes('bollywood') || titleLower.includes('indian blockbusters') || titleLower.includes('hindi') || s.tagFilter?.toLowerCase() === 'indian' || s.tagFilter?.toLowerCase().includes('bollywood');
                     const isWebSeries = titleLower.includes('web series') || titleLower.includes('indian web') || s.tagFilter?.toLowerCase() === 'web series';
@@ -1623,45 +1615,44 @@ const MainLayout = () => {
                 return a.order - b.order;
             });
 
-        if (scopeSections.length > 0) {
-            const seenContentIds = new Set<string>();
-            const seenNormalizedTitles = new Set<string>();
-            const normalizeTitle = (t?: string) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const resolvedRails: {
+            id: string;
+            title: string;
+            items: Content[];
+            showRanking?: boolean;
+            layout?: 'portrait' | 'landscape';
+        }[] = [];
 
-            return scopeSections.map(section => {
+        if (scopeSections.length > 0) {
+            const seenAcrossSections = new Set<string>();
+
+            for (const section of scopeSections) {
                 let autoItems: Content[] = [];
                 const titleLower = (section.title || '').toLowerCase();
                 const isTrendingSec = section.type === 'trending' || section.id === 'sec_dyn_trending' || titleLower.includes('trending');
                 const isBollywoodSec = titleLower.includes('bollywood') || titleLower.includes('hindi') || section.tagFilter?.toLowerCase().includes('bollywood');
                 const isWebSeriesSec = section.id === 'sec_indian_webseries' || titleLower.includes('web series') || titleLower.includes('indian web') || section.tagFilter?.toLowerCase() === 'web series';
 
-                // Auto-population logic
                 if (section.type === 'recommended') {
                     autoItems = scope === 'movie'
                         ? moviePersonalized.recommendations
                         : (scope === 'tv' ? tvPersonalized.recommendations : homePersonalized.recommendations);
                 } else if (isTrendingSec) {
-                    // Trending Now in India: prioritize high-voted and featured Indian content
                     autoItems = scopeContent.filter(isIndianContent);
                     if (autoItems.length < 15) {
-                        const fbIndian = FALLBACK_CATALOG.filter(isIndianContent);
-                        autoItems = [...autoItems, ...fbIndian].filter((c, i, s) => i === s.findIndex(x => x.id === c.id));
+                        autoItems = deduplicateContentList([...autoItems, ...FALLBACK_CATALOG.filter(isIndianContent)]);
                     }
                     autoItems = autoItems.slice(0, 25);
                 } else if (isBollywoodSec) {
-                    // Bollywood & Hindi Movies: all Hindi movies
                     autoItems = scopeContent.filter(c => isHindiContent(c) && (c.type === 'movie' || !c.type));
                     if (autoItems.length < 15) {
-                        const fbHindi = FALLBACK_CATALOG.filter(c => isHindiContent(c) && (c.type === 'movie' || !c.type));
-                        autoItems = [...autoItems, ...fbHindi].filter((c, i, s) => i === s.findIndex(x => x.id === c.id));
+                        autoItems = deduplicateContentList([...autoItems, ...FALLBACK_CATALOG.filter(c => isHindiContent(c) && (c.type === 'movie' || !c.type))]);
                     }
                     autoItems = autoItems.slice(0, 25);
                 } else if (isWebSeriesSec) {
-                    // Top Indian Web Series: Indian TV shows / web series
                     autoItems = scopeContent.filter(c => isIndianContent(c) && c.type === 'tv');
                     if (autoItems.length < 15) {
-                        const fbSeries = FALLBACK_CATALOG.filter(c => isIndianContent(c) && c.type === 'tv');
-                        autoItems = [...autoItems, ...fbSeries].filter((c, i, s) => i === s.findIndex(x => x.id === c.id));
+                        autoItems = deduplicateContentList([...autoItems, ...FALLBACK_CATALOG.filter(c => isIndianContent(c) && c.type === 'tv')]);
                     }
                     autoItems = autoItems.slice(0, 25);
                 } else if (section.type === 'genre' && section.genreFilter) {
@@ -1687,7 +1678,7 @@ const MainLayout = () => {
                         const fbPool = tf === 'web series'
                             ? FALLBACK_CATALOG.filter(c => isIndianContent(c) && c.type === 'tv')
                             : (tf === 'indian' ? FALLBACK_CATALOG.filter(isIndianContent) : FALLBACK_CATALOG.filter(isHindiContent));
-                        autoItems = [...autoItems, ...fbPool].filter((c, i, s) => i === s.findIndex(x => x.id === c.id));
+                        autoItems = deduplicateContentList([...autoItems, ...fbPool]);
                     }
                     autoItems = autoItems.slice(0, 25);
                 } else if (section.type === 'my_list') {
@@ -1696,7 +1687,6 @@ const MainLayout = () => {
                     }
                 }
 
-                // Media type differentiation: Series/Shows must NEVER have movies, Movies must NEVER have series
                 const isSeriesSection = section.type === 'new_tv' ||
                     (section.scopes?.includes('tv') && !section.scopes?.includes('movie')) ||
                     /\b(series|shows?|web series|tv)\b/i.test(titleLower);
@@ -1711,7 +1701,6 @@ const MainLayout = () => {
                     autoItems = autoItems.filter(c => c.type === 'tv');
                 }
 
-                // Manual items
                 let manualItems = (section.contentIds || []).map(id => content.find(c => c.id === id)).filter(Boolean) as Content[];
                 if (scope === 'home') {
                     manualItems = manualItems.filter(isIndianOrMarvelContent);
@@ -1722,94 +1711,74 @@ const MainLayout = () => {
                     manualItems = manualItems.filter(c => c.type === 'tv');
                 }
 
-                // Merge: Manual first, then Auto. Strict ID and Title-based deduplication within section.
-                const seenInSection = new Set<string>();
-                let merged: Content[] = [];
-                for (const item of [...manualItems, ...autoItems]) {
-                    if (!item) continue;
-                    const norm = normalizeTitle(item.title);
-                    if (seenInSection.has(item.id) || (norm && seenInSection.has(norm))) continue;
-                    seenInSection.add(item.id);
-                    if (norm) seenInSection.add(norm);
-                    merged.push(item);
-                }
+                let merged = deduplicateContentList([...manualItems, ...autoItems]);
 
-                // Enforce minimum 10+ items for critical Indian rails (Web Series, Bollywood, Trending)
                 if (isWebSeriesSec && merged.length < 10) {
-                    const fbSeries = FALLBACK_CATALOG.filter(c => isIndianContent(c) && c.type === 'tv');
-                    for (const s of fbSeries) {
-                        const norm = normalizeTitle(s.title);
-                        if (!seenInSection.has(s.id) && (!norm || !seenInSection.has(norm))) {
-                            seenInSection.add(s.id);
-                            if (norm) seenInSection.add(norm);
-                            merged.push(s);
-                            if (merged.length >= 15) break;
-                        }
-                    }
+                    merged = deduplicateContentList([...merged, ...FALLBACK_CATALOG.filter(c => isIndianContent(c) && c.type === 'tv')]).slice(0, 15);
                 } else if (isBollywoodSec && merged.length < 10) {
-                    const fbHindi = FALLBACK_CATALOG.filter(c => isHindiContent(c) && (c.type === 'movie' || !c.type));
-                    for (const m of fbHindi) {
-                        const norm = normalizeTitle(m.title);
-                        if (!seenInSection.has(m.id) && (!norm || !seenInSection.has(norm))) {
-                            seenInSection.add(m.id);
-                            if (norm) seenInSection.add(norm);
-                            merged.push(m);
-                            if (merged.length >= 15) break;
-                        }
-                    }
+                    merged = deduplicateContentList([...merged, ...FALLBACK_CATALOG.filter(c => isHindiContent(c) && (c.type === 'movie' || !c.type))]).slice(0, 15);
                 } else if (isTrendingSec && merged.length < 10) {
-                    const fbIndian = FALLBACK_CATALOG.filter(isIndianContent);
-                    for (const item of fbIndian) {
-                        const norm = normalizeTitle(item.title);
-                        if (!seenInSection.has(item.id) && (!norm || !seenInSection.has(norm))) {
-                            seenInSection.add(item.id);
-                            if (norm) seenInSection.add(norm);
-                            merged.push(item);
-                            if (merged.length >= 15) break;
-                        }
-                    }
+                    merged = deduplicateContentList([...merged, ...FALLBACK_CATALOG.filter(isIndianContent)]).slice(0, 15);
                 }
 
-                // Cross-collection deduplication: prioritize fresh items by ID & Title so collections don't duplicate cards
-                const freshItems = merged.filter(item => {
-                    const norm = normalizeTitle(item.title);
-                    return !seenContentIds.has(item.id) && (!norm || !seenNormalizedTitles.has(norm));
+                if (!section.title || !section.title.trim()) continue;
+
+                const freshAcrossSections = merged.filter(item => !isContentSeen(item, seenAcrossSections));
+                const freshAcrossAll = topRailSeenKeys
+                    ? freshAcrossSections.filter(item => !isContentSeen(item, topRailSeenKeys))
+                    : freshAcrossSections;
+
+                // Prefer items unseen across the entire page; if a tiny offline catalog runs short, fall back to freshAcrossSections
+                const chosenPool = freshAcrossAll.length >= 4 ? freshAcrossAll : freshAcrossSections;
+                const items = chosenPool.length >= 4 ? chosenPool.slice(0, 25) : [];
+
+                if (items.length === 0) continue;
+
+                items.forEach(item => markContentSeen(item, seenAcrossSections));
+                resolvedRails.push({
+                    id: section.id,
+                    title: section.title,
+                    items,
+                    showRanking: section.showRanking,
+                    layout: section.layout || 'portrait',
                 });
-                if (!section.title || !section.title.trim()) return null;
-                const items = freshItems.length >= 4 ? freshItems.slice(0, 25) : [];
+            }
 
-                // Record seen IDs & Titles
-                items.forEach(item => {
-                    seenContentIds.add(item.id);
-                    const norm = normalizeTitle(item.title);
-                    if (norm) seenNormalizedTitles.add(norm);
-                });
+            return resolvedRails;
+        }
 
-                if (items.length === 0) return null;
+        // --- Automatic Fallback Sections (deduplicated across rails) ---
+        const filteredContent = scope === 'home' ? homeFilteredContent : (scope === 'movie' ? movies : (scope === 'tv' ? tvShows : content));
+        if (filteredContent.length === 0) return resolvedRails;
 
-                return (
-                    <ContentRail
-                        key={section.id}
-                        title={section.title}
-                        items={items}
-                        onDetails={handleDetails}
-                        isTop10={section.showRanking}
-                        showRanking={section.showRanking}
-                        layout={section.layout || 'portrait'}
-                    />
-                );
+        const seenFallback = new Set<string>(topRailSeenKeys ? Array.from(topRailSeenKeys) : []);
+
+        const trendingItems = deduplicateContentList(
+            filteredContent.filter(c => c.featured || (c.vote_average && c.vote_average > 7.5)),
+            seenFallback
+        ).slice(0, 15);
+        trendingItems.forEach(item => markContentSeen(item, seenFallback));
+        if (trendingItems.length > 0) {
+            resolvedRails.push({
+                id: `auto_trending_${scope}`,
+                title: `Trending ${scope === 'movie' ? 'Movies' : 'Shows'}`,
+                items: trendingItems,
             });
         }
 
-        // --- Automatic Fallback Sections ---
-        const filteredContent = scope === 'home' ? homeFilteredContent : (scope === 'movie' ? movies : (scope === 'tv' ? tvShows : content));
+        const recentlyAdded = deduplicateContentList(
+            [...filteredContent].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+            seenFallback
+        ).slice(0, 15);
+        recentlyAdded.forEach(item => markContentSeen(item, seenFallback));
+        if (recentlyAdded.length > 0) {
+            resolvedRails.push({
+                id: `auto_recent_${scope}`,
+                title: 'Recently Added',
+                items: recentlyAdded,
+            });
+        }
 
-        if (filteredContent.length === 0) return null;
-
-        const trendingItems = filteredContent.filter(c => c.featured || (c.vote_average && c.vote_average > 7.5)).slice(0, 15);
-        const recentlyAdded = [...filteredContent].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 15);
-
-        // Get top genres for this content
         const genreCounts: Record<string, number> = {};
         filteredContent.forEach(c => {
             c.genres?.forEach(g => {
@@ -1822,35 +1791,43 @@ const MainLayout = () => {
             .slice(0, 4)
             .map(([genre]) => genre);
 
+        topGenres.forEach(genre => {
+            const genreItems = deduplicateContentList(
+                filteredContent.filter(c => c.genres?.includes(genre)),
+                seenFallback
+            ).slice(0, 15);
+            genreItems.forEach(item => markContentSeen(item, seenFallback));
+            if (genreItems.length > 0) {
+                resolvedRails.push({
+                    id: `auto_genre_${scope}_${genre}`,
+                    title: `${genre} ${scope === 'movie' ? 'Movies' : 'Shows'}`,
+                    items: genreItems,
+                });
+            }
+        });
+
+        return resolvedRails;
+    }, [homeFilteredContent, movies, tvShows, content, sections, moviePersonalized.recommendations, tvPersonalized.recommendations, homePersonalized.recommendations, currentProfile?.myList]);
+
+    // Helper to render sections for a given scope
+    const renderSections = (scope: 'home' | 'tv' | 'movie', precomputedRails?: ReturnType<typeof resolveSectionRails>) => {
+        const rails = precomputedRails ?? resolveSectionRails(scope);
+        if (rails.length === 0) return null;
+
         return (
-            <div className="space-y-12">
-                {trendingItems.length > 0 && (
+            <>
+                {rails.map(rail => (
                     <ContentRail
-                        title={`Trending ${scope === 'movie' ? 'Movies' : 'Shows'}`}
-                        items={trendingItems}
+                        key={rail.id}
+                        title={rail.title}
+                        items={rail.items}
                         onDetails={handleDetails}
+                        isTop10={rail.showRanking}
+                        showRanking={rail.showRanking}
+                        layout={rail.layout || 'portrait'}
                     />
-                )}
-                {recentlyAdded.length > 0 && (
-                    <ContentRail
-                        title="Recently Added"
-                        items={recentlyAdded}
-                        onDetails={handleDetails}
-                    />
-                )}
-                {topGenres.map(genre => {
-                    const genreItems = filteredContent.filter(c => c.genres?.includes(genre)).slice(0, 15);
-                    if (genreItems.length === 0) return null;
-                    return (
-                        <ContentRail
-                            key={genre}
-                            title={`${genre} ${scope === 'movie' ? 'Movies' : 'Shows'}`}
-                            items={genreItems}
-                            onDetails={handleDetails}
-                        />
-                    );
-                })}
-            </div>
+                ))}
+            </>
         );
     };
 
@@ -1876,7 +1853,29 @@ const MainLayout = () => {
             const fallbackHero = effectiveHeroItems[0] || null;
 
             const homeContinueWatching = continueWatchingItems;
-            const homeUserAdded = userAddedContent.filter(isIndianOrMarvelContent);
+
+            // Cross-rail homepage deduplication: Continue Watching -> Recommended -> Because You Watched -> Curated Rails -> More To Explore
+            const seenHomepageKeys = new Set<string>();
+            homeContinueWatching.forEach(item => markContentSeen(item, seenHomepageKeys));
+
+            const homeDisplayedPersonalized = deduplicateContentList(
+                homePersonalized.recommendations,
+                seenHomepageKeys
+            );
+            homeDisplayedPersonalized.forEach(item => markContentSeen(item, seenHomepageKeys));
+
+            const homeDisplayedBecause = becauseYouWatched
+                ? deduplicateContentList(becauseYouWatched.recommendations, seenHomepageKeys)
+                : [];
+            homeDisplayedBecause.forEach(item => markContentSeen(item, seenHomepageKeys));
+
+            const homeSectionRails = resolveSectionRails('home', seenHomepageKeys);
+            homeSectionRails.forEach(rail => {
+                rail.items.forEach(item => markContentSeen(item, seenHomepageKeys));
+            });
+
+            const unseenHomeCatalog = homeFilteredContent.filter(item => !isContentSeen(item, seenHomepageKeys));
+            const moreToExploreCatalog = unseenHomeCatalog.length > 0 ? unseenHomeCatalog : homeFilteredContent;
 
             return (
                 <>
@@ -1897,13 +1896,15 @@ const MainLayout = () => {
                     )}
                     <div className="pb-24 bg-[#141414] relative z-10 space-y-3 md:space-y-5">
 
-
-                        {/* Quick Personalize Banner if user hasn't selected favorite genres yet */}
-                        {userFavoriteGenres.length === 0 && (
-                            <div className="px-4 md:px-12">
-                                <PersonalizeBanner onOpenModal={() => setShowGenreModal(true)} />
-                            </div>
-                        )}
+                        {/* Pick for Tonight — 3-step interactive recommendation concierge */}
+                        <PickForTonightSection
+                            allContent={content}
+                            watchHistory={combinedWatchHistory}
+                            favoriteGenres={userFavoriteGenres}
+                            currentProfile={currentProfile}
+                            onPlay={handlePlay}
+                            onDetails={handleDetails}
+                        />
 
                         {/* Continue Watching Rail (Watch History) */}
                         {homeContinueWatching.length > 0 && (
@@ -1917,10 +1918,10 @@ const MainLayout = () => {
                         )}
 
                         {/* Personalized Recommendations Rail ("Recommended For You") */}
-                        {homePersonalized.recommendations.length > 0 && (
+                        {homeDisplayedPersonalized.length > 0 && (
                             <ContentRail
                                 title="Recommended For You"
-                                items={homePersonalized.recommendations}
+                                items={homeDisplayedPersonalized}
                                 onDetails={handleDetails}
                                 onPlay={handlePlay}
                                 badge="✨ Top Picks For You"
@@ -1944,10 +1945,10 @@ const MainLayout = () => {
                         )}
 
                         {/* "Because You Watched [Title]" Rail */}
-                        {becauseYouWatched && becauseYouWatched.recommendations.length > 0 && (
+                        {becauseYouWatched && homeDisplayedBecause.length > 0 && (
                             <ContentRail
                                 title={`Because You Watched ${becauseYouWatched.sourceItem.title}`}
-                                items={becauseYouWatched.recommendations}
+                                items={homeDisplayedBecause}
                                 onDetails={handleDetails}
                                 onPlay={handlePlay}
                                 badge="🎯 Watch Next"
@@ -1956,7 +1957,7 @@ const MainLayout = () => {
                         )}
 
                         {/* Curated Sections: Marvel Cinematic Universe, Bollywood & Indian Blockbusters, Top Indian Web Series */}
-                        {renderSections('home')}
+                        {renderSections('home', homeSectionRails)}
 
                         {/* Endless Stream Discovery Grid */}
                         <div className="px-4 md:px-12">
@@ -1964,7 +1965,7 @@ const MainLayout = () => {
                                 title="More To Explore"
                                 subtitle="Continuous feed of trending movies, blockbuster series & fan favorites handpicked for you"
                                 type="all"
-                                catalogItems={homeFilteredContent}
+                                catalogItems={moreToExploreCatalog}
                                 onDetails={handleDetails}
                                 onPlay={handlePlay}
                                 itemsPerPage={20}

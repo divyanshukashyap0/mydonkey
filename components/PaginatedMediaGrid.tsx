@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Play, Plus, Check, ThumbsUp, Star, Film, Tv, Sparkles, Loader2 } from 'lucide-react';
 import { Content } from '../types';
 import { useStore } from '../context/StoreContext';
 import { isTvDevice } from '../utils/tvMode';
 import { fetchEndlessDiscoverPage } from '../services/tmdbService';
+import { deduplicateContentList, markContentSeen } from '../utils/contentDedup';
 import Pagination from './Pagination';
 
 interface PaginatedMediaGridProps {
@@ -37,8 +38,11 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
     const pageCacheRef = useRef<Record<number, Content[]>>({});
     const gridRef = useRef<HTMLDivElement | null>(null);
 
+    // Deduplicate local catalog items once so the grid never renders duplicate titles
+    const dedupedCatalogItems = useMemo(() => deduplicateContentList(catalogItems || []), [catalogItems]);
+
     // Calculate total pages: catalog pages + dynamic TMDB discover pages
-    const catalogPagesCount = Math.max(1, Math.ceil(catalogItems.length / itemsPerPage));
+    const catalogPagesCount = Math.max(1, Math.ceil(dedupedCatalogItems.length / itemsPerPage));
     const totalPages = Math.max(catalogPagesCount, totalMaxPages);
 
     useEffect(() => {
@@ -54,7 +58,7 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
             // 1. If within catalog content scope
             if (currentPage <= catalogPagesCount) {
                 const startIndex = (currentPage - 1) * itemsPerPage;
-                const slice = catalogItems.slice(startIndex, startIndex + itemsPerPage);
+                const slice = dedupedCatalogItems.slice(startIndex, startIndex + itemsPerPage);
                 if (!isCancelled) {
                     setItems(slice);
                     setIsLoading(false);
@@ -85,7 +89,15 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
 
                 if (isCancelled) return;
 
-                const resultsSlice = tmdbResults.slice(0, itemsPerPage);
+                const seenBefore = new Set<string>();
+                dedupedCatalogItems.forEach(item => markContentSeen(item, seenBefore));
+                Object.entries(pageCacheRef.current).forEach(([pg, list]) => {
+                    if (Number(pg) !== currentPage) {
+                        list.forEach(item => markContentSeen(item, seenBefore));
+                    }
+                });
+
+                const resultsSlice = deduplicateContentList(tmdbResults, seenBefore).slice(0, itemsPerPage);
                 pageCacheRef.current[currentPage] = resultsSlice;
                 setItems(resultsSlice);
             } catch (err) {
@@ -101,7 +113,7 @@ export const PaginatedMediaGrid: React.FC<PaginatedMediaGridProps> = ({
         return () => {
             isCancelled = true;
         };
-    }, [currentPage, catalogItems, catalogPagesCount, itemsPerPage, type, settings]);
+    }, [currentPage, dedupedCatalogItems, catalogPagesCount, itemsPerPage, type, settings]);
 
     const handlePageChange = (newPage: number) => {
         if (newPage < 1 || newPage > totalPages || newPage === currentPage) return;

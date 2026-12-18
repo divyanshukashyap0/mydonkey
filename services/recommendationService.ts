@@ -1,4 +1,5 @@
 import { Content, ContinueWatchingItem, Profile } from '../types';
+import { deduplicateContentList } from '../utils/contentDedup';
 
 export interface GenreDefinition {
     id: string;
@@ -463,15 +464,18 @@ export function getPersonalizedRecommendations(params: {
         });
     }
 
-    // Sort descending by score
+    // Sort descending by score and deduplicate by canonical title/year/type/id
     scoredList.sort((a, b) => b.score - a.score);
 
-    // Take top results
-    const results = scoredList.slice(0, limit).map(res => ({
-        ...res.item,
-        matchPercentage: res.matchPercentage,
-        matchReason: res.matchReason
-    }));
+    const dedupedItems = deduplicateContentList(
+        scoredList.map(res => ({
+            ...res.item,
+            matchPercentage: res.matchPercentage,
+            matchReason: res.matchReason
+        }))
+    );
+
+    const results = dedupedItems.slice(0, limit);
 
     return {
         recommendations: results,
@@ -513,8 +517,8 @@ export function getBecauseYouWatchedSection(params: {
     const sourceGenres = new Set((sourceItem.genres || []).map(normalizeGenre));
     const sourceCast = new Set((sourceItem.cast || []).map(c => c.toLowerCase().trim()));
 
-    // Score related items
-    const related = allContent
+    // Score related items and deduplicate
+    const scoredRelated = allContent
         .filter(item => {
             if (item.id === sourceItem!.id) return false;
             if (item.isPublished === false || item.isExclusive || item.accessCode) return false;
@@ -556,8 +560,9 @@ export function getBecauseYouWatchedSection(params: {
         })
         .filter(res => res.similarity > 25)
         .sort((a, b) => b.similarity - a.similarity)
-        .slice(0, limit)
         .map(res => res.item);
+
+    const related = deduplicateContentList(scoredRelated).slice(0, limit);
 
     if (related.length === 0) return null;
 
@@ -580,7 +585,7 @@ export function getTopPicksForGenre(params: {
     const { genre, allContent, watchedIds = new Set(), limit = 15, filterType } = params;
     const targetNorm = normalizeGenre(genre);
 
-    return allContent
+    const sorted = allContent
         .filter(item => {
             if (item.isPublished === false || item.isExclusive || item.accessCode) return false;
             if (filterType && item.type !== filterType) return false;
@@ -595,6 +600,7 @@ export function getTopPicksForGenre(params: {
 
             // Then by rating
             return (b.vote_average || 0) - (a.vote_average || 0);
-        })
-        .slice(0, limit);
+        });
+
+    return deduplicateContentList(sorted).slice(0, limit);
 }

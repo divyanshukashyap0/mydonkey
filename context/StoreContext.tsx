@@ -59,6 +59,7 @@ import {
 import { idbGet, idbSet } from '../utils/idbCache';
 import { FALLBACK_CATALOG, FALLBACK_SECTIONS, fetchDynamicFallbackContent, buildDynamicSections } from '../services/fallbackCatalog';
 import { isIndianOrMarvelContent } from '../services/recommendationService';
+import { deduplicateContentList, getContentIdentityKeys, isContentSeen, markContentSeen } from '../utils/contentDedup';
 import { bulkSaveContentTitles, saveContentTitle } from '../utils/titleManager';
 
 // Resolve the user's Google account profile photo from Firebase Auth user (upscaled to s256 for sharp rendering)
@@ -371,7 +372,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     // Helper to heal broken/dummy poster and backdrop URLs and synchronize with curated catalog
     const healAndMergeCatalog = useCallback((existing: Content[]): Content[] => {
         const curatedMap = new Map<string, Content>();
-        FALLBACK_CATALOG.forEach(item => curatedMap.set(item.id, item));
+        const curatedByIdentity = new Map<string, Content>();
+        FALLBACK_CATALOG.forEach(item => {
+            curatedMap.set(item.id, item);
+            getContentIdentityKeys(item).forEach(key => {
+                if (!curatedByIdentity.has(key)) curatedByIdentity.set(key, item);
+            });
+        });
 
         const brokenPatterns = ['_poster.jpg', '_backdrop.jpg', 'geCRueV3ElhRTr0xtJu3J8WODRf', 'jYW3jHl8D1wS4w7w9H4t9w8l'];
 
@@ -386,12 +393,22 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             return true;
         });
 
-        const healed = validExisting.map(item => {
-            const curated = curatedMap.get(item.id);
+        const healedRaw = validExisting.map(item => {
+            let curated = curatedMap.get(item.id);
+            if (!curated) {
+                for (const key of getContentIdentityKeys(item)) {
+                    const match = curatedByIdentity.get(key);
+                    if (match) {
+                        curated = match;
+                        break;
+                    }
+                }
+            }
             if (curated) {
                 return {
                     ...item,
                     ...curated,
+                    id: curated.id,
                     isPublished: true,
                     allowPlayback: true,
                 };
@@ -404,10 +421,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             return item;
         });
 
-        const existingIds = new Set(healed.map(h => h.id));
+        const healed = deduplicateContentList(healedRaw);
+        const seenKeys = new Set<string>();
+        healed.forEach(h => markContentSeen(h, seenKeys));
+
         FALLBACK_CATALOG.forEach(item => {
-            if (!existingIds.has(item.id)) {
-                existingIds.add(item.id);
+            if (!isContentSeen(item, seenKeys)) {
+                markContentSeen(item, seenKeys);
                 healed.push(item);
             }
         });
