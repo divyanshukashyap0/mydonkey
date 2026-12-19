@@ -6,7 +6,8 @@ import { useStore } from '../context/StoreContext';
 import { startVoiceSearch } from '../utils/tvMode';
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { searchTMDBMulti, fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
+import { fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
+import { executeSmartSearch, scoreTitleMatch } from '../utils/smartSearch';
 import { buildEmbedUrl } from '../utils/embedUrl';
 import ContentRail from './ContentRail';
 import Pagination from './Pagination';
@@ -27,6 +28,9 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
     const [matchingSections, setMatchingSections] = useState<Section[]>([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [isSearching, setIsSearching] = useState(false);
+    const [correctedTerm, setCorrectedTerm] = useState<string | null>(null);
+    const [suggestedTerms, setSuggestedTerms] = useState<string[]>([]);
+    const [isPopularFallback, setIsPopularFallback] = useState(false);
     const [isVoiceListening, setIsVoiceListening] = useState(false);
     const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
     const stopVoiceRef = useRef<(() => void) | null>(null);
@@ -165,12 +169,16 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
         if (input) input.focus();
     }, []);
 
-    // Debounce Query & Fetch from TMDB
+    // Debounce Query & Run Typo-Tolerant Smart Search (Local + TMDB + Popular Fallback)
     useEffect(() => {
+        let cancelled = false;
         const timer = setTimeout(async () => {
             if (!searchQuery.trim()) {
                 setResults([]);
                 setMatchingSections([]);
+                setCorrectedTerm(null);
+                setSuggestedTerms([]);
+                setIsPopularFallback(false);
                 setIsSearching(false);
                 return;
             }
@@ -188,15 +196,17 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
                     });
                 }
 
-                // 2. Filter Sections Locally (Strictly keep only Marvel Cinematic Universe; remove Marvel Series & Sagas)
+                // 2. Filter Sections Locally with fuzzy fallback (Strictly keep only Marvel Cinematic Universe)
                 const filteredSections = sections.filter(s => {
                     if (!s.enabled || !s.title) return false;
                     const titleLower = s.title.toLowerCase();
-                    // Remove Marvel Saga / Series
                     if (titleLower.includes('marvel') && (titleLower.includes('saga') || titleLower.includes('series'))) {
                         return false;
                     }
-                    return titleLower.includes(lowerQuery) || (s.tagFilter && s.tagFilter.toLowerCase().includes(lowerQuery));
+                    if (titleLower.includes(lowerQuery) || (s.tagFilter && s.tagFilter.toLowerCase().includes(lowerQuery))) {
+                        return true;
+                    }
+                    return scoreTitleMatch(searchQuery, s.title).kind !== 'none';
                 });
 
                 // Guarantee only one canonical Marvel rail appears
@@ -217,91 +227,30 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
                         finalMatchingSections.push(s);
                     }
                 }
-                setMatchingSections(finalMatchingSections);
+                if (!cancelled) setMatchingSections(finalMatchingSections);
 
-                // 3. Search Locally (Database Fallback) - STRICTLY MATCH CONTENT NAME ONLY
-                const localResults: Partial<Content>[] = (content || []).filter(c =>
-                    Boolean(c.title && c.title.toLowerCase().includes(lowerQuery))
-                );
+                // 3. Unified YouTube-style Fuzzy Search + TMDB Typo Recovery + Popular Fallback
+                const smart = await executeSmartSearch(searchQuery, content || [], { maxResults: 48 });
+                if (cancelled) return;
 
-                // 4. Search TMDB
-                let tmdbResults = [];
-                try {
-                    tmdbResults = await searchTMDBMulti(searchQuery);
-                } catch (e) {
-                    console.warn("TMDB Search failed, using local results only", e);
-                }
-
-                // 5. Map TMDB results with rich metadata ready for immediate details display
-                const mappedTMDB: Partial<Content>[] = tmdbResults.map(r => {
-                    const releaseDate = r.release_date || r.first_air_date || '';
-                    const year = releaseDate ? parseInt(releaseDate.split('-')[0]) : 0;
-                    const effectiveType: 'movie' | 'tv' = r.media_type === 'tv' ? 'tv' : 'movie';
-                    return {
-                        id: `tmdb_${r.id}`,
-                        tmdbId: r.id,
-                        title: r.title || r.name || '',
-                        type: effectiveType,
-                        poster_path: r.poster_path ? tmdbPosterUrl(r.poster_path) : '',
-                        backdrop_path: r.backdrop_path ? tmdbBackdropUrl(r.backdrop_path) : '',
-                        release_date: releaseDate,
-                        year: year,
-                        vote_average: r.vote_average || 0,
-                        rating: r.vote_average || 0,
-                        overview: r.overview || '',
-                        description: r.overview || '',
-                        genres: mapTMDBGenres(r.genre_ids || []),
-                        allowPlayback: true,
-                        isPublished: true
-                    };
-                });
-
-                // 6. Merge, Deduplicate and Rank Results strictly by Content Name relevance
-                const finalResults = [...mappedTMDB];
-                localResults.forEach(lc => {
-                    const existingIndex = finalResults.findIndex(tr => 
-                        (tr.tmdbId && tr.tmdbId === lc.tmdbId) || 
-                        (tr.title && tr.title.toLowerCase() === lc.title?.toLowerCase())
-                    );
-                    if (existingIndex >= 0) {
-                        // Merge enrichments from local item
-                        finalResults[existingIndex] = { ...finalResults[existingIndex], ...lc };
-                    } else {
-                        finalResults.unshift(lc);
-                    }
-                });
-
-                // Rank so exact title matches and starts-with title matches are at the top
-                finalResults.sort((a, b) => {
-                    const aTitle = (a.title || '').toLowerCase().trim();
-                    const bTitle = (b.title || '').toLowerCase().trim();
-                    const aExact = aTitle === lowerQuery;
-                    const bExact = bTitle === lowerQuery;
-                    if (aExact && !bExact) return -1;
-                    if (bExact && !aExact) return 1;
-                    const aStarts = aTitle.startsWith(lowerQuery);
-                    const bStarts = bTitle.startsWith(lowerQuery);
-                    if (aStarts && !bStarts) return -1;
-                    if (bStarts && !aStarts) return 1;
-                    const aIncludes = aTitle.includes(lowerQuery);
-                    const bIncludes = bTitle.includes(lowerQuery);
-                    if (aIncludes && !bIncludes) return -1;
-                    if (bIncludes && !aIncludes) return 1;
-                    return 0;
-                });
-
-                setResults(finalResults);
+                setResults(smart.results);
+                setCorrectedTerm(smart.correctedTerm);
+                setSuggestedTerms(smart.suggestedTerms);
+                setIsPopularFallback(smart.isPopularFallback);
                 setCurrentPage(1);
 
             } catch (error) {
                 console.error("TMDB Search Error:", error);
             } finally {
-                setIsSearching(false);
+                if (!cancelled) setIsSearching(false);
             }
 
-        }, 300); // 300ms delay for snappy, responsive search
+        }, 280);
 
-        return () => clearTimeout(timer);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
     }, [searchQuery, sections, settings, unlockContent, content]);
 
     // Handle clicking a search result - Opens INSTANTLY, enriches asynchronously
@@ -559,11 +508,59 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
 
                         {/* 2. Content Grid */}
                         <div>
+                            {/* YouTube-style "Showing results for / Similar popular titles" banner */}
+                            {(correctedTerm || isPopularFallback) && !isSearching && results.length > 0 && (
+                                <div className="mb-5 p-4 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-md space-y-2.5">
+                                    <div className="flex flex-wrap items-center gap-2 text-sm sm:text-base">
+                                        {isPopularFallback ? (
+                                            <span className="text-gray-300">
+                                                No exact match for <span className="text-white font-semibold">&ldquo;{searchQuery}&rdquo;</span> — showing <span className="text-brand-red font-bold">popular movies &amp; series</span>
+                                            </span>
+                                        ) : (
+                                            <span className="text-gray-300">
+                                                Showing similar popular results for{' '}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleQueryChange(correctedTerm!)}
+                                                    className="text-white font-extrabold underline decoration-brand-red underline-offset-4 hover:text-brand-red transition cursor-pointer"
+                                                >
+                                                    {correctedTerm}
+                                                </button>
+                                            </span>
+                                        )}
+                                    </div>
+                                    {suggestedTerms.length > 1 && (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-[11px] uppercase tracking-wider text-gray-500 font-bold">Try:</span>
+                                            {suggestedTerms.map((term) => (
+                                                <button
+                                                    key={term}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        handleQueryChange(term);
+                                                        saveToHistory(term);
+                                                    }}
+                                                    className="px-3 py-1 rounded-full bg-white/[0.07] hover:bg-brand-red/20 border border-white/10 hover:border-brand-red/50 text-xs font-semibold text-gray-200 hover:text-white transition cursor-pointer"
+                                                >
+                                                    {term}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             <h2 className="text-xl text-gray-400 mb-6 flex items-center gap-2">
                                 {results.length > 0 ? (
-                                    <>Found <span className="text-white font-bold">{results.length}</span> titles matching "<span className="text-white">{searchQuery}</span>"</>
+                                    correctedTerm ? (
+                                        <>Found <span className="text-white font-bold">{results.length}</span> popular &amp; similar titles</>
+                                    ) : isPopularFallback ? (
+                                        <>Trending &amp; Popular Content</>
+                                    ) : (
+                                        <>Found <span className="text-white font-bold">{results.length}</span> titles matching &ldquo;<span className="text-white">{searchQuery}</span>&rdquo;</>
+                                    )
                                 ) : (
-                                    matchingSections.length === 0 && !isSearching && <>Searching for "{searchQuery}"</>
+                                    matchingSections.length === 0 && !isSearching && <>Searching for &ldquo;{searchQuery}&rdquo;</>
                                 )}
                             </h2>
 
@@ -576,7 +573,21 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
                                     <>
                                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-9 gap-3 sm:gap-4">
                                             {visibleResults.map((item, idx) => (
-                                                <div key={item.id || idx} onClick={() => handleResultClick(item)} className="cursor-pointer transition-transform duration-200 md:hover:scale-105 active:scale-[0.96] relative aspect-[2/3] group rounded-xl overflow-hidden bg-gray-900 border border-white/10 shadow-lg md:hover:shadow-brand-red/20 md:hover:border-brand-red/50 select-none">
+                                                <div
+                                                    key={item.id || idx}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    data-tv-focusable="true"
+                                                    aria-label={item.title || 'Title'}
+                                                    onClick={() => handleResultClick(item)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            handleResultClick(item);
+                                                        }
+                                                    }}
+                                                    className="cursor-pointer transition-transform duration-200 md:hover:scale-105 active:scale-[0.96] relative aspect-[2/3] group rounded-xl overflow-hidden bg-gray-900 border border-white/10 shadow-lg md:hover:shadow-brand-red/20 md:hover:border-brand-red/50 select-none"
+                                                >
                                                     <img
                                                         src={item.poster_path || '/logo.png'}
                                                         className={`w-full h-full ${item.poster_path ? 'object-cover' : 'object-contain p-4 bg-gray-900'} transition-transform duration-500 md:group-hover:scale-110`}
@@ -654,16 +665,22 @@ const SearchPage: React.FC<SearchPageProps> = ({ onDetails }) => {
                                         {searchHistory.map((term, idx) => (
                                             <div
                                                 key={idx}
-                                                onClick={() => handleSelectHistory(term)}
-                                                className="group flex items-center gap-2.5 px-4 py-2 bg-[#18181c] hover:bg-[#222228] border border-white/10 hover:border-brand-red/50 rounded-xl cursor-pointer transition-all duration-200 hover:scale-105 shadow-md hover:shadow-brand-red/20 text-sm font-medium text-gray-200 hover:text-white"
+                                                className="group flex items-center gap-1.5 pl-3 pr-2 py-1.5 bg-[#18181c] hover:bg-[#222228] border border-white/10 hover:border-brand-red/50 rounded-xl transition-all duration-200 shadow-md hover:shadow-brand-red/20 text-sm font-medium text-gray-200 hover:text-white"
                                             >
-                                                <Clock size={14} className="text-gray-500 group-hover:text-brand-red transition-colors flex-shrink-0" />
-                                                <span className="truncate max-w-[180px] md:max-w-[260px]">{term}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectHistory(term)}
+                                                    className="flex items-center gap-2 cursor-pointer text-left"
+                                                >
+                                                    <Clock size={14} className="text-gray-500 group-hover:text-brand-red transition-colors flex-shrink-0" />
+                                                    <span className="truncate max-w-[180px] md:max-w-[260px]">{term}</span>
+                                                </button>
                                                 <button
                                                     type="button"
                                                     onClick={(e) => handleDeleteHistoryItem(term, e)}
                                                     className="p-1 rounded-md text-gray-500 hover:text-red-400 hover:bg-white/10 transition-colors cursor-pointer"
                                                     title={`Delete "${term}"`}
+                                                    aria-label={`Delete "${term}" from history`}
                                                 >
                                                     <X size={13} />
                                                 </button>

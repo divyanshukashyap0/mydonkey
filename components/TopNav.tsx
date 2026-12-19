@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Search, Menu, X, User, LogOut, Settings, LayoutDashboard, ChevronRight, ChevronDown, Smartphone, Download, Loader2, Star, Play, Film, Armchair, Mic } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { searchTMDBMulti, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres } from '../services/tmdbService';
 import { buildEmbedUrl } from '../utils/embedUrl';
+import { executeSmartSearch } from '../utils/smartSearch';
 import { saveContentTitle, setWebpageTitle } from '../utils/titleManager';
 import { isTvDevice, startVoiceSearch } from '../utils/tvMode';
 import { Content } from '../types';
@@ -23,6 +23,8 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
     const [isSearchFocused, setIsSearchFocused] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState<Partial<Content>[]>([]);
+    const [correctedTerm, setCorrectedTerm] = useState<string | null>(null);
+    const [isPopularFallback, setIsPopularFallback] = useState(false);
     const [isSearching, setIsSearching] = useState(false);
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isVoiceListening, setIsVoiceListening] = useState(false);
@@ -102,6 +104,8 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
         setIsDropdownOpen(false);
     };
 
+    const searchRequestIdRef = useRef(0);
+
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value;
         setSearchQuery(val);
@@ -111,7 +115,10 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
         }
 
         if (!val.trim()) {
+            searchRequestIdRef.current++;
             setSearchResults([]);
+            setCorrectedTerm(null);
+            setIsPopularFallback(false);
             setIsDropdownOpen(false);
             setIsSearching(false);
             return;
@@ -119,86 +126,19 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
 
         setIsDropdownOpen(true);
         setIsSearching(true);
+        const reqId = ++searchRequestIdRef.current;
 
         debounceTimerRef.current = setTimeout(async () => {
             try {
-                const lower = val.toLowerCase().trim();
-
-                // 1. Local catalog search (instant) - strictly match content name (title)
-                const localMatches = (content || []).filter(c =>
-                    Boolean(c.title && c.title.toLowerCase().includes(lower))
-                );
-
-                // 2. TMDB Multi Search
-                let tmdbResults: any[] = [];
-                try {
-                    tmdbResults = await searchTMDBMulti(val);
-                } catch (e) {
-                    console.warn("TMDB dropdown search error:", e);
-                }
-
-                // 3. Map TMDB items
-                const mappedTMDB: Partial<Content>[] = (tmdbResults || []).map(r => {
-                    const releaseDate = r.release_date || r.first_air_date || '';
-                    const year = releaseDate ? parseInt(releaseDate.split('-')[0]) : 0;
-                    const effectiveType: 'movie' | 'tv' = r.media_type === 'tv' ? 'tv' : 'movie';
-                    return {
-                        id: `tmdb_${r.id}`,
-                        tmdbId: r.id,
-                        title: r.title || r.name || 'Untitled',
-                        type: effectiveType,
-                        poster_path: r.poster_path ? tmdbPosterUrl(r.poster_path, 'w342') : '',
-                        backdrop_path: r.backdrop_path ? tmdbBackdropUrl(r.backdrop_path, 'w780') : '',
-                        release_date: releaseDate,
-                        year: year,
-                        vote_average: r.vote_average || 0,
-                        rating: r.vote_average ? String(r.vote_average) : '0',
-                        youtubeId: '',
-                        overview: r.overview || '',
-                        genres: mapTMDBGenres(r.genre_ids || []),
-                        allowPlayback: true,
-                        isPublished: true
-                    };
-                });
-
-                // 4. Combine & Deduplicate (prioritize local matches)
-                const combined: Partial<Content>[] = [...localMatches];
-                mappedTMDB.forEach(t => {
-                    const existingIndex = combined.findIndex(c =>
-                        (c.tmdbId && c.tmdbId === t.tmdbId) ||
-                        (c.title && c.title.toLowerCase() === t.title?.toLowerCase())
-                    );
-                    if (existingIndex >= 0) {
-                        combined[existingIndex] = { ...t, ...combined[existingIndex] };
-                    } else {
-                        combined.push(t);
-                    }
-                });
-
-                // Rank results strictly by title relevance to what user typed
-                combined.sort((a, b) => {
-                    const aTitle = (a.title || '').toLowerCase().trim();
-                    const bTitle = (b.title || '').toLowerCase().trim();
-                    const aExact = aTitle === lower;
-                    const bExact = bTitle === lower;
-                    if (aExact && !bExact) return -1;
-                    if (bExact && !aExact) return 1;
-                    const aStarts = aTitle.startsWith(lower);
-                    const bStarts = bTitle.startsWith(lower);
-                    if (aStarts && !bStarts) return -1;
-                    if (bStarts && !aStarts) return 1;
-                    const aIncludes = aTitle.includes(lower);
-                    const bIncludes = bTitle.includes(lower);
-                    if (aIncludes && !bIncludes) return -1;
-                    if (bIncludes && !aIncludes) return 1;
-                    return 0;
-                });
-
-                setSearchResults(combined.slice(0, 8));
+                const smart = await executeSmartSearch(val, content || [], { maxResults: 8 });
+                if (reqId !== searchRequestIdRef.current) return;
+                setSearchResults(smart.results);
+                setCorrectedTerm(smart.correctedTerm);
+                setIsPopularFallback(smart.isPopularFallback);
             } catch (err) {
                 console.error("Search dropdown error:", err);
             } finally {
-                setIsSearching(false);
+                if (reqId === searchRequestIdRef.current) setIsSearching(false);
             }
         }, 250);
     };
@@ -279,8 +219,10 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
 
     const handleSearchSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (searchResults.length > 0) {
-            handleSelectResult(searchResults[0]);
+        if (searchQuery.trim()) {
+            setIsDropdownOpen(false);
+            setIsSearchFocused(false);
+            navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
         }
     };
 
@@ -466,8 +408,16 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                             <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full mt-2 sm:w-[420px] md:w-[460px] bg-[#0e0e0e]/95 backdrop-blur-2xl border border-white/15 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.95),0_0_30px_rgba(229,9,20,0.2)] overflow-hidden z-[300] animate-in fade-in slide-in-from-top-2 duration-200 overscroll-contain">
                                 {/* Header */}
                                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10 bg-white/5">
-                                    <span className="text-xs font-semibold text-gray-300">
-                                        {isSearching ? 'Searching...' : searchResults.length > 0 ? `${searchResults.length} Titles Found` : 'Search Results'}
+                                    <span className="text-xs font-semibold text-gray-300 truncate pr-2">
+                                        {isSearching
+                                            ? 'Searching...'
+                                            : isPopularFallback
+                                                ? 'Popular Picks (No exact match)'
+                                                : correctedTerm
+                                                    ? `Showing similar to "${correctedTerm}"`
+                                                    : searchResults.length > 0
+                                                        ? `${searchResults.length} Titles Found`
+                                                        : 'Search Results'}
                                     </span>
                                     <button
                                         type="button"
@@ -495,10 +445,11 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                             const displayType = isAnime ? 'Anime' : isSeries ? 'Series' : 'Movie';
 
                                             return (
-                                                <div
+                                                <button
                                                     key={item.id || item.tmdbId || idx}
+                                                    type="button"
                                                     onClick={() => handleSelectResult(item)}
-                                                    className="flex items-center gap-3 p-2 hover:bg-white/10 rounded-xl cursor-pointer transition-all duration-150 group relative pt-2"
+                                                    className="w-full text-left flex items-center gap-3 p-2 hover:bg-white/10 rounded-xl cursor-pointer transition-all duration-150 group relative pt-2"
                                                 >
                                                     {/* Poster Thumbnail */}
                                                     <div className="relative w-11 h-16 sm:w-12 sm:h-18 flex-shrink-0 rounded-md overflow-hidden bg-neutral-900 shadow-md">
@@ -555,7 +506,7 @@ const TopNav: React.FC<TopNavProps & { onLoginClick?: () => void }> = ({ activeT
                                                     </div>
 
                                                     <ChevronRight size={16} className="text-gray-500 group-hover:text-white transition-colors flex-shrink-0" />
-                                                </div>
+                                                </button>
                                             );
                                         })
                                     ) : (

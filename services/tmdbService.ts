@@ -495,6 +495,47 @@ async function fetchTrendingAllPool(page = 1): Promise<TMDBSearchResult[]> {
     }
 }
 
+let popularSearchPoolCache: { items: TMDBSearchResult[]; fetchedAt: number } | null = null;
+let popularSearchPoolPromise: Promise<TMDBSearchResult[]> | null = null;
+
+/**
+ * Fetches and caches a pool of ~70 popular & trending TMDB movies/TV shows
+ * for typo-tolerant fuzzy matching and popular fallback recommendations.
+ */
+export async function fetchPopularSearchFallbackPool(): Promise<TMDBSearchResult[]> {
+    const now = Date.now();
+    if (popularSearchPoolCache && now - popularSearchPoolCache.fetchedAt < 5 * 60 * 1000) {
+        return popularSearchPoolCache.items;
+    }
+    if (popularSearchPoolPromise) return popularSearchPoolPromise;
+
+    popularSearchPoolPromise = (async () => {
+        try {
+            const [trending, popMovies1, popMovies2, popTv] = await Promise.all([
+                fetchTrendingAllPool(1),
+                fetchPopularMoviesPool(1),
+                fetchPopularMoviesPool(2),
+                fetchPopularTVPool(1),
+            ]);
+            const seen = new Set<number>();
+            const merged: TMDBSearchResult[] = [];
+            for (const item of [...trending, ...popMovies1, ...popTv, ...popMovies2]) {
+                if (!item || seen.has(item.id)) continue;
+                if (!(item.poster_path || item.backdrop_path)) continue;
+                seen.add(item.id);
+                merged.push(item);
+            }
+            merged.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+            popularSearchPoolCache = { items: merged, fetchedAt: Date.now() };
+            return merged;
+        } finally {
+            popularSearchPoolPromise = null;
+        }
+    })();
+
+    return popularSearchPoolPromise;
+}
+
 /**
  * Fetches a 100% randomized pool of popular & trending hero banner items:
  * - Weekly trending movies & TV shows
