@@ -1,20 +1,30 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Plus, X, ThumbsUp, Check, Share2, Search, Music2, Trash2, ArrowLeft, Maximize, Minimize, Armchair } from 'lucide-react';
+import { Play, Plus, X, ThumbsUp, Check, Share2, Search, Music2, Trash2, ArrowLeft, Maximize, Minimize, Armchair, Server } from 'lucide-react';
 import { Content, Season, Episode } from '../types';
 import { useStore } from '../context/StoreContext';
 import ContentRail from './ContentRail';
 import SongsSection from './SongsSection';
 
-import { buildEmbedUrl, hasDriveSource, isExternalEmbedUrl } from '../utils/embedUrl';
+import {
+    buildServerEmbedUrl,
+    extractIframeSrc,
+    getBaseContentServer,
+    getFallbackOrder,
+    hasDriveSource,
+    isDirectVideoUrl,
+    isExternalEmbedUrl,
+    isVegaPlayUrl,
+    StreamServerKey,
+} from '../utils/embedUrl';
 import { saveContentTitle, setWebpageTitle } from '../utils/titleManager';
 import { isTvDevice } from '../utils/tvMode';
-import { fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
+import { fetchTMDBDetails, searchTMDBMulti, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, extractTMDBTrailer } from '../services/tmdbService';
 
 interface ContentDetailsProps {
     content: Content;
     onClose: () => void;
-    onPlay: (item: Content, mode?: 'trailer' | 'movie') => void;
+    onPlay: (item: Content, mode?: 'trailer' | 'movie', server?: StreamServerKey) => void;
     onDetails?: (item: Content) => void;
 }
 
@@ -123,6 +133,77 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
             }
         }
     }, [initialContent.id, fetchContentById]);
+
+    // Ensure IMDb ID & TMDB ID are resolved on the details screen so every streaming server has a fixed URL
+    const [isResolvingServers, setIsResolvingServers] = useState(false);
+    useEffect(() => {
+        const contentId = content?.id;
+        if (!contentId || content.isManual || hasDriveSource(content)) {
+            setIsResolvingServers(false);
+            return;
+        }
+        const existingImdb =
+            content.imdbId ||
+            (typeof contentId === 'string' && contentId.startsWith('imdb_') ? contentId.replace('imdb_', '') : '') ||
+            content.videoUrl?.match(/(tt\d+)/i)?.[1];
+        const existingTmdb =
+            content.tmdbId ||
+            (typeof contentId === 'string' && contentId.startsWith('tmdb_')
+                ? parseInt(contentId.replace('tmdb_', ''), 10)
+                : (/^\d+$/.test(String(contentId)) ? parseInt(String(contentId), 10) : 0));
+
+        if (existingImdb && existingTmdb) {
+            setIsResolvingServers(false);
+            return;
+        }
+
+        const lookupKey = `srv_resolve_${contentId}_${existingTmdb || 'none'}`;
+        if (fetchedDocIdsRef.current.has(lookupKey)) return;
+        fetchedDocIdsRef.current.add(lookupKey);
+
+        let cancelled = false;
+        setIsResolvingServers(true);
+
+        (async () => {
+            try {
+                let resolvedTmdb = existingTmdb;
+                let detail: any = null;
+                const reqType: 'movie' | 'tv' = content.type === 'tv' ? 'tv' : 'movie';
+
+                if (resolvedTmdb) {
+                    try { detail = await fetchTMDBDetails(resolvedTmdb, reqType); } catch { }
+                    if (!detail || !detail.id) {
+                        try { detail = await fetchTMDBDetails(resolvedTmdb, reqType === 'tv' ? 'movie' : 'tv'); } catch { }
+                    }
+                } else if (content.title && !isDirectVideoUrl(content.videoUrl)) {
+                    const hits = await searchTMDBMulti(content.title);
+                    const matched = hits.find(h => (content.type === 'tv' ? h.media_type === 'tv' : h.media_type === 'movie')) || hits[0];
+                    if (matched?.id) {
+                        resolvedTmdb = matched.id;
+                        const hitType = matched.media_type === 'tv' ? 'tv' : 'movie';
+                        try { detail = await fetchTMDBDetails(matched.id, hitType); } catch { }
+                    }
+                }
+
+                if (cancelled || !detail || !detail.id) return;
+                const foundImdb = detail.external_ids?.imdb_id || (detail as any).imdb_id || '';
+                setContent(prev => {
+                    if (!prev || prev.id !== contentId) return prev;
+                    return {
+                        ...prev,
+                        tmdbId: prev.tmdbId || detail.id,
+                        imdbId: prev.imdbId || (foundImdb ? foundImdb.toLowerCase() : undefined),
+                    };
+                });
+            } catch {
+                // Non-fatal
+            } finally {
+                if (!cancelled) setIsResolvingServers(false);
+            }
+        })();
+
+        return () => { cancelled = true; };
+    }, [content?.id, content?.tmdbId, content?.imdbId, content?.type, content?.title, content?.isManual]);
 
     const isAdmin = currentUser?.role === 'admin';
     const isAdded = currentProfile?.myList?.includes(content.id) ?? false;
@@ -262,18 +343,156 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
 
     const isPlayable = hasVideoSource || hasEpisodes;
 
-    // Ensure videoUrl is ready for playback if from TMDB/IMDb and missing
+    // Build fixed streaming server options for this title so selection happens here (not in the player)
     const hasDrive = hasDriveSource(content);
-    if (hasDrive) {
-        if (content.videoUrl && isExternalEmbedUrl(content.videoUrl, settings?.embedProxyBaseUrl)) {
-            content.videoUrl = '';
+    const serverOptions = useMemo(() => {
+        if (hasDrive || content.isManual) return [];
+
+        const rawVideoUrl = extractIframeSrc(content.videoUrl || '');
+        const hasDirectStream = Boolean(rawVideoUrl && (isDirectVideoUrl(rawVideoUrl) || (!isExternalEmbedUrl(rawVideoUrl, settings?.embedProxyBaseUrl) && !/^tt\d+$/i.test(rawVideoUrl))));
+        if (hasDirectStream) return [];
+
+        const extractedImdb =
+            content.imdbId ||
+            (typeof content.id === 'string' && content.id.startsWith('imdb_') ? content.id.replace('imdb_', '') : '') ||
+            rawVideoUrl.match(/(tt\d+)/i)?.[1]?.toLowerCase() ||
+            '';
+        const numericTmdb =
+            content.tmdbId ||
+            (typeof content.id === 'string' && content.id.startsWith('tmdb_')
+                ? parseInt(content.id.replace('tmdb_', ''), 10)
+                : (/^\d+$/.test(String(content.id || '')) ? parseInt(String(content.id), 10) : 0));
+
+        const targetId = numericTmdb || extractedImdb;
+        const streamType: 'movie' | 'tv' = content.type === 'tv' ? 'tv' : 'movie';
+        const resumeS = Number((content as any).lastSeason) || content.seasons?.[0]?.seasonNumber || 1;
+        const resumeE = Number((content as any).lastEpisode) || content.seasons?.[0]?.episodes?.[0]?.episodeNumber || 1;
+
+        const nxshaUrl = targetId
+            ? buildServerEmbedUrl(targetId, streamType, 'nxsha', {
+                season: streamType === 'tv' ? resumeS : undefined,
+                episode: streamType === 'tv' ? resumeE : undefined,
+                imdbId: extractedImdb || undefined,
+                settings,
+            })
+            : '';
+
+        const hasCustomVega = Boolean(rawVideoUrl && isVegaPlayUrl(rawVideoUrl));
+        const vegaplayUrl = hasCustomVega
+            ? rawVideoUrl
+            : (extractedImdb
+                ? buildServerEmbedUrl(extractedImdb, streamType, 'vegaplay', {
+                    season: streamType === 'tv' ? resumeS : undefined,
+                    episode: streamType === 'tv' ? resumeE : undefined,
+                    imdbId: extractedImdb,
+                    settings,
+                })
+                : '');
+
+        const isAnimeTitle = Boolean(
+            content.tags?.some(t => t.toLowerCase() === 'anime') ||
+            content.genres?.some(g => g.toLowerCase() === 'anime' || g.toLowerCase() === 'animation')
+        );
+        const primaryServer = hasCustomVega ? 'vegaplay' : getBaseContentServer(settings);
+        const order = getFallbackOrder(primaryServer, isAnimeTitle);
+
+        const list: { key: StreamServerKey; label: string; host: string; url: string; available: boolean }[] = [];
+        for (const key of order) {
+            if (key === 'nxsha') {
+                list.push({
+                    key: 'nxsha',
+                    label: 'Nxsha',
+                    host: nxshaUrl ? (() => { try { return new URL(nxshaUrl).hostname; } catch { return 'nxsha.space'; } })() : 'nxsha.space',
+                    url: nxshaUrl,
+                    available: Boolean(nxshaUrl),
+                });
+            } else if (key === 'vegaplay') {
+                list.push({
+                    key: 'vegaplay',
+                    label: 'VegaPlay',
+                    host: vegaplayUrl ? (() => { try { return new URL(vegaplayUrl).hostname; } catch { return 'vegaplay.im'; } })() : 'vegaplay.im',
+                    url: vegaplayUrl,
+                    available: Boolean(vegaplayUrl),
+                });
+            }
         }
-    } else if (isTmdbOrImdb && !content.videoUrl && !content.isManual) {
-        const streamId = content.imdbId || (content.tmdbId ? String(content.tmdbId) : (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : ''));
-        if (streamId) {
-            content.videoUrl = buildEmbedUrl(streamId, content.type || 'movie', settings);
+        return list;
+    }, [content, hasDrive, settings]);
+
+    const preferredServerDefault: StreamServerKey = useMemo(() => {
+        const rawVideoUrl = extractIframeSrc(content.videoUrl || '');
+        if (rawVideoUrl && isVegaPlayUrl(rawVideoUrl)) return 'vegaplay';
+        const base = getBaseContentServer(settings);
+        const baseOpt = serverOptions.find(o => o.key === base);
+        if (baseOpt?.available || isResolvingServers) return base;
+        const firstAvail = serverOptions.find(o => o.available);
+        return firstAvail ? firstAvail.key : base;
+    }, [content.videoUrl, settings, serverOptions, isResolvingServers]);
+
+    const [selectedServer, setSelectedServer] = useState<StreamServerKey>(preferredServerDefault);
+
+    useEffect(() => {
+        setSelectedServer(preferredServerDefault);
+    }, [content.id, preferredServerDefault]);
+
+    const renderServerSelector = (compact = false) => {
+        if (hasDrive) {
+            return (
+                <div className={`flex items-center gap-2 ${compact ? 'mt-2 mb-1' : 'mb-6'}`}>
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center gap-2 shadow-md">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                        Cloud Drive Server
+                    </span>
+                </div>
+            );
         }
-    }
+
+        if (serverOptions.length === 0) return null;
+
+        return (
+            <div className={`flex flex-wrap items-center gap-2 ${compact ? 'mt-2 mb-1' : 'mb-6'}`}>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400 mr-0.5">
+                    <Server size={13} className="text-emerald-400" />
+                    <span>Server:</span>
+                </span>
+                {serverOptions.map((srv) => {
+                    const isSelected = selectedServer === srv.key;
+                    const disabled = !srv.available && !(srv.key === 'vegaplay' && isResolvingServers);
+                    return (
+                        <button
+                            key={srv.key}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => setSelectedServer(srv.key)}
+                            data-tv-focusable={!disabled ? 'true' : undefined}
+                            title={srv.available ? `${srv.label} (${srv.url})` : `${srv.label} unavailable for this title`}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all cursor-pointer active:scale-95 ${
+                                isSelected
+                                    ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-300 shadow-lg ring-1 ring-emerald-400/30'
+                                    : disabled
+                                        ? 'bg-white/[0.04] border-white/10 text-gray-500 opacity-55 cursor-not-allowed'
+                                        : 'bg-white/[0.08] hover:bg-white/[0.16] border-white/15 text-gray-200'
+                            }`}
+                        >
+                            <span
+                                className={`w-2 h-2 rounded-full ${
+                                    isSelected
+                                        ? 'bg-emerald-400 animate-pulse'
+                                        : srv.available
+                                            ? 'bg-gray-400'
+                                            : 'bg-gray-600'
+                                }`}
+                            />
+                            <span>{srv.label}</span>
+                            {srv.key === 'vegaplay' && !srv.available && isResolvingServers && (
+                                <span className="text-[10px] text-gray-400 font-normal">...</span>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+        );
+    };
 
 
     const handleShareContent = async () => {
@@ -478,20 +697,15 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                             )}
                         </div>
 
-                        {/* Server & Stream Availability Badge */}
-                        <div className="flex items-center gap-2 mt-2 mb-1">
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center gap-1.5 shadow-sm">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                9 High-Speed Servers (4K • 1080p • Multi-Sub)
-                            </span>
-                        </div>
+                        {/* Server Selector (Mobile) */}
+                        {renderServerSelector(true)}
 
                         {/* Action Buttons Row */}
                         <div className="grid grid-cols-2 gap-3 mt-1">
                             {isPlayable ? (
                                 <button
                                     data-tv-autofocus="true"
-                                    onClick={() => { onPlay(content, 'movie'); }}
+                                    onClick={() => { onPlay(content, 'movie', selectedServer); }}
                                     className="bg-white text-black py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 hover:bg-gray-200 transition active:scale-95 shadow-lg"
                                 >
                                     <Play size={18} fill="black" /> Play {content.type === 'tv' ? 'Series' : 'Now'}
@@ -629,19 +843,14 @@ const ContentDetails: React.FC<ContentDetailsProps> = ({ content: initialContent
                         <div className="max-w-7xl mx-auto w-full">
                             <h2 id="content-details-title" className="text-4xl md:text-6xl font-black mb-4 drop-shadow-2xl text-white">{content.title}</h2>
 
-                            {/* Desktop Server & Stream Availability Badge */}
-                            <div className="flex items-center gap-2 mb-6">
-                                <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center gap-2 shadow-md">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                                    High-Speed Streaming Server Nxsha
-                                </span>
-                            </div>
+                            {/* Desktop Server Selector */}
+                            {renderServerSelector(false)}
 
                             <div className="flex flex-wrap items-center gap-4">
                                 {isPlayable ? (
                                     <button
                                         data-tv-autofocus="true"
-                                        onClick={() => { onPlay(content, 'movie'); }}
+                                        onClick={() => { onPlay(content, 'movie', selectedServer); }}
                                         className="bg-white text-black px-8 py-3.5 rounded-xl font-bold text-lg flex items-center gap-2 hover:bg-gray-200 transition-all hover:scale-105 active:scale-95 shadow-2xl"
                                     >
                                         <Play size={24} fill="black" /> Play {content.type === 'tv' ? 'Series' : 'Now'}

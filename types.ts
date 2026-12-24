@@ -12,6 +12,7 @@ export interface Content {
   movieDriveId?: string;
   movieYoutubeId?: string; // Main movie can be on YouTube too
   videoUrl?: string; // Direct video URL for player (decoupled from download)
+  selectedServer?: StreamServerKey; // Explicit server chosen on ContentDetails before launching player
   embedContentType?: string; // Optional override for embed URL type (e.g. movie, tv, series)
   allowDownload?: boolean;
   allowPlayback?: boolean;
@@ -107,6 +108,7 @@ export interface Section {
 
 export type StreamServerKey =
   | 'nxsha'
+  | 'vegaplay'
   | 'vidstuck'
   | 'bingr'
   | 'zxc'

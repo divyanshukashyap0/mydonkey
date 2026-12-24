@@ -34,7 +34,7 @@ import ScrollToTop from './components/ScrollToTop';
 
 import FontLoader from './components/FontLoader';
 import Loader from './components/Loader';
-import { buildEmbedUrl, parseEmbedContentType, extractDriveId, hasDriveSource, isExternalEmbedUrl, isDirectVideoUrl } from './utils/embedUrl';
+import { buildEmbedUrl, buildServerEmbedUrl, parseEmbedContentType, extractDriveId, hasDriveSource, isExternalEmbedUrl, isDirectVideoUrl, isVegaPlayUrl, getBaseContentServer, StreamServerKey } from './utils/embedUrl';
 import { getSeriesEpisodeProgress } from './utils/episodeProgress';
 import Pagination from './components/Pagination';
 import GenrePreferenceModal from './components/GenrePreferenceModal';
@@ -72,7 +72,7 @@ import { StoreProvider, PERMANENT_ADMINS } from './context/StoreContext';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom';
 
 const MainLayout = () => {
-    const { content, rawContent, currentUser, currentProfile, isLoading, isAuthenticated, sections, pages, settings, incrementViews, addToWatchHistory, removeFromContinueWatching, fetchContentById, isQuotaExceeded } = useStore();
+    const { content, rawContent, currentUser, currentProfile, isLoading, isAuthenticated, sections, pages, settings, incrementViews, addToWatchHistory, removeFromContinueWatching, fetchContentById, hibernateCatalogToRom, restoreCatalogFromRom, isQuotaExceeded } = useStore();
     const location = useLocation();
     const navigate = useNavigate();
     const isTv = isTvDevice();
@@ -492,6 +492,8 @@ const MainLayout = () => {
             activeContentIdRef.current = contentId;
             const searchParams = new URLSearchParams(location.search);
             const mode = (searchParams.get('mode') as 'trailer' | 'movie') || 'movie';
+            const serverParamRaw = searchParams.get('server');
+            const serverParam: StreamServerKey | undefined = (serverParamRaw === 'nxsha' || serverParamRaw === 'vegaplay') ? serverParamRaw : undefined;
             const stateItem = (location.state as any)?.item;
 
             // Parse season/episode from path: /watch/:id/season/:season/episode/:episode
@@ -506,10 +508,11 @@ const MainLayout = () => {
             }
 
             if (contentId) {
-                // If already playing this ID, mode, and same season/episode, avoid resetting
+                // If already playing this ID, mode, same server, and same season/episode, avoid resetting
                 const cur = playingContentRef.current;
                 const isSameEpisode = !routeSeason || ((cur as any)?.lastSeason === routeSeason && (cur as any)?.lastEpisode === routeEpisode);
-                if (cur && (cur.id === contentId || `tmdb_${cur.tmdbId}` === contentId || String(cur.tmdbId) === contentId) && cur.playMode === mode && isSameEpisode) {
+                const isSameServer = !serverParam || cur?.selectedServer === serverParam;
+                if (cur && (cur.id === contentId || `tmdb_${cur.tmdbId}` === contentId || String(cur.tmdbId) === contentId) && cur.playMode === mode && isSameEpisode && isSameServer) {
                     setIsResolvingModalContent(false);
                     return;
                 }
@@ -553,11 +556,15 @@ const MainLayout = () => {
                     const tmdbNumId = itemToPlay.tmdbId || (typeof itemToPlay.id === 'string' && itemToPlay.id.startsWith('tmdb_') ? itemToPlay.id.replace('tmdb_', '') : null);
                     const itemDriveId = extractDriveId(itemToPlay.movieDriveId || itemToPlay.videoUrl || (itemToPlay as any).driveId || '');
                     const itemHasDrive = Boolean(itemDriveId);
-                    const hasDirectVideo = isDirectVideoUrl(itemToPlay.videoUrl) || (!!itemToPlay.videoUrl && !isExternalEmbedUrl(itemToPlay.videoUrl, embedBaseHost));
-                    const isEmbed = !itemHasDrive && !hasDirectVideo && ((itemToPlay.videoUrl && (itemToPlay.videoUrl.includes('proxy.garageband.rocks') || (embedBaseHost && itemToPlay.videoUrl.includes(embedBaseHost)) || itemToPlay.videoUrl.includes('/embed/'))) || !!imdbId || !!tmdbNumId);
-                    const effectiveStreamId = imdbId || tmdbNumId;
+                    const hasDirectVideo = isDirectVideoUrl(itemToPlay.videoUrl) || (!!itemToPlay.videoUrl && !isExternalEmbedUrl(itemToPlay.videoUrl, embedBaseHost) && !isVegaPlayUrl(itemToPlay.videoUrl));
+                    const isEmbed = !itemHasDrive && !hasDirectVideo && ((itemToPlay.videoUrl && (itemToPlay.videoUrl.includes('proxy.garageband.rocks') || (embedBaseHost && itemToPlay.videoUrl.includes(embedBaseHost)) || itemToPlay.videoUrl.includes('/embed/') || isVegaPlayUrl(itemToPlay.videoUrl))) || !!imdbId || !!tmdbNumId);
+                    const effectiveStreamId = tmdbNumId || imdbId;
+                    const chosenServer: StreamServerKey = serverParam ||
+                        (itemToPlay.selectedServer === 'nxsha' || itemToPlay.selectedServer === 'vegaplay' ? itemToPlay.selectedServer : undefined) ||
+                        (itemToPlay.videoUrl && isVegaPlayUrl(itemToPlay.videoUrl) ? 'vegaplay' : undefined) ||
+                        getBaseContentServer(settingsRef.current);
 
-                    let playableItem = { ...itemToPlay };
+                    let playableItem = { ...itemToPlay, selectedServer: chosenServer };
                     if (routeSeason !== undefined && routeEpisode !== undefined) {
                         (playableItem as any).lastSeason = routeSeason;
                         (playableItem as any).lastEpisode = routeEpisode;
@@ -575,10 +582,19 @@ const MainLayout = () => {
                             if (itemToPlay.videoUrl && !isExternalEmbedUrl(itemToPlay.videoUrl, embedBaseHost)) {
                                 playableItem.videoUrl = itemToPlay.videoUrl;
                             }
+                        } else if (itemToPlay.videoUrl && isVegaPlayUrl(itemToPlay.videoUrl) && chosenServer === 'vegaplay') {
+                            playableItem.videoUrl = itemToPlay.videoUrl;
                         } else {
                             const existingType = itemToPlay.videoUrl ? parseEmbedContentType(itemToPlay.videoUrl) : null;
-                            const streamUrl = effectiveStreamId
-                                ? buildEmbedUrl(effectiveStreamId, existingType || itemToPlay.type || 'movie', settingsRef.current, routeSeason, routeEpisode)
+                            const resolvedType = (existingType === 'tv' || itemToPlay.type === 'tv' || routeSeason !== undefined) ? 'tv' : 'movie';
+                            const serverId = chosenServer === 'vegaplay' ? (imdbId || '') : (effectiveStreamId || '');
+                            const streamUrl = serverId
+                                ? buildServerEmbedUrl(serverId, resolvedType, chosenServer, {
+                                    season: routeSeason,
+                                    episode: routeEpisode,
+                                    imdbId: imdbId || undefined,
+                                    settings: settingsRef.current
+                                })
                                 : itemToPlay.videoUrl;
                             if (streamUrl) {
                                 playableItem.videoUrl = streamUrl;
@@ -656,11 +672,17 @@ const MainLayout = () => {
                         const rawTmdbId = parseInt(contentId.replace('tmdb_', ''), 10);
                         if (!isNaN(rawTmdbId)) {
                             let detail: any = null;
-                            let resolvedType: 'movie' | 'tv' = 'movie';
+                            const preferTv = routeSeason !== undefined || location.search.includes('type=tv') || stateItem?.type === 'tv';
+                            let resolvedType: 'movie' | 'tv' = preferTv ? 'tv' : 'movie';
                             try {
-                                detail = await fetchTMDBDetails(rawTmdbId, 'movie');
-                            } catch (_) {
-                                if (!detail) { try { detail = await fetchTMDBDetails(rawTmdbId, 'tv'); resolvedType = 'tv'; } catch (_) { } }
+                                detail = await fetchTMDBDetails(rawTmdbId, resolvedType);
+                            } catch (_) { }
+                            if (!detail || !detail.id || (!detail.title && !detail.name)) {
+                                const fallbackType: 'movie' | 'tv' = resolvedType === 'tv' ? 'movie' : 'tv';
+                                try {
+                                    detail = await fetchTMDBDetails(rawTmdbId, fallbackType);
+                                    if (detail && detail.id) resolvedType = fallbackType;
+                                } catch (_) { }
                             }
                             if (detail) {
                                 const imdbId = detail.external_ids?.imdb_id || (detail as any).imdb_id || '';
@@ -762,10 +784,15 @@ const MainLayout = () => {
         if (playingContent && location.pathname.startsWith('/watch/')) {
             const targetWatchPath = `/watch/${playingContent.id}`;
             if (!location.pathname.startsWith(targetWatchPath)) {
-                const titleParam = (playingContent.title && playingContent.title !== 'undefined' && playingContent.title !== 'null')
-                    ? `&title=${encodeURIComponent(playingContent.title.trim())}`
-                    : '';
-                navigate(`${targetWatchPath}?mode=${playingContent.playMode || 'movie'}${titleParam}`, {
+                const existingParams = new URLSearchParams(location.search);
+                existingParams.set('mode', playingContent.playMode || 'movie');
+                if (playingContent.title && playingContent.title !== 'undefined' && playingContent.title !== 'null') {
+                    existingParams.set('title', playingContent.title.trim());
+                }
+                if (playingContent.selectedServer && playingContent.playMode !== 'trailer') {
+                    existingParams.set('server', playingContent.selectedServer);
+                }
+                navigate(`${targetWatchPath}?${existingParams.toString()}`, {
                     replace: true,
                     state: {
                         item: playingContent,
@@ -775,7 +802,7 @@ const MainLayout = () => {
                 });
             }
         }
-    }, [playingContent?.id, playingContent?.playMode, location.pathname, navigate]);
+    }, [playingContent?.id, playingContent?.playMode, location.pathname, location.search, navigate]);
 
     // Redirect legacy /home and /features to main website link /
     useEffect(() => {
@@ -915,19 +942,37 @@ const MainLayout = () => {
             .sort((a, b) => b.lastWatchedAt - a.lastWatchedAt)
             .slice(0, 10);
 
-        // 5. Map to Content objects with strict deduplication
+        // 5. Map to Content objects with strict deduplication & title-consistency healing
         const items: (Content & { progress?: number })[] = [];
         const seenTitles = new Set<string>();
         const seenIds = new Set<string>();
+        const normTitle = (t?: string) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const catalogLookupPool = [...content, ...FALLBACK_CATALOG];
 
         for (const h of sortedHistory) {
-            let c: Content | undefined = content.find(x => 
-                x.id === h.movieId || 
+            const cachedTitleNorm = normTitle(h.cachedContent?.title);
+            const idMatch = catalogLookupPool.find(x =>
+                x.id === h.movieId ||
                 (x.imdbId && x.imdbId === h.movieId) ||
                 (x.tmdbId && `tmdb_${x.tmdbId}` === h.movieId) ||
                 (x.tmdbId && String(x.tmdbId) === h.movieId)
             );
-            if (!c && h.cachedContent) {
+            const titleMatch = cachedTitleNorm
+                ? catalogLookupPool.find(x => normTitle(x.title) === cachedTitleNorm)
+                : undefined;
+
+            // Prefer authoritative catalog match whose title aligns with cached history (heals old mismatched ID/poster caches)
+            let c: Content | undefined;
+            if (titleMatch) {
+                c = {
+                    ...(h.cachedContent || {}),
+                    ...titleMatch,
+                    poster_path: titleMatch.poster_path || h.cachedContent?.poster_path || '',
+                    backdrop_path: titleMatch.backdrop_path || h.cachedContent?.backdrop_path || '',
+                };
+            } else if (idMatch && (!cachedTitleNorm || normTitle(idMatch.title) === cachedTitleNorm)) {
+                c = idMatch;
+            } else if (h.cachedContent) {
                 c = h.cachedContent;
             }
             if (!c) continue;
@@ -1129,6 +1174,7 @@ const MainLayout = () => {
     // ── Popular Random Hero Carousel Pool (TMDB Trending & Popular with Valid YouTube Trailers) ──────────
     const [heroItems, setHeroItems] = useState<Content[]>([]);
     useEffect(() => {
+        if (location.pathname.startsWith('/watch/') || content.length === 0) return;
         // Derive preferred language from combined watch history
         const langCount: Record<string, number> = {};
         const watchIds = combinedWatchHistory.map(h => h.movieId);
@@ -1284,7 +1330,7 @@ const MainLayout = () => {
     }, [tvShows, heroItems, getHeroPopularityScore, shuffleWithSeed]);
 
     // Handlers
-    const handlePlay = (item: Content, mode: 'movie' | 'trailer' = 'movie') => {
+    const handlePlay = (item: Content, mode: 'movie' | 'trailer' = 'movie', server?: StreamServerKey) => {
         const fromUrl = (location.state as any)?.from || (isModalRoute ? lastNonModalUrlRef.current : (location.pathname + location.search));
         const fromTab = (location.state as any)?.fromTab || activeTab;
 
@@ -1318,12 +1364,20 @@ const MainLayout = () => {
         const itemDriveId = extractDriveId(item.movieDriveId || item.videoUrl || (item as any).driveId || '');
         const itemHasDrive = Boolean(itemDriveId);
 
-        const hasDirectVideo = isDirectVideoUrl(item.videoUrl) || (!!item.videoUrl && !isExternalEmbedUrl(item.videoUrl, embedBaseHost));
-        const isEmbed = !itemHasDrive && !hasDirectVideo && ((item.videoUrl && (item.videoUrl.includes('proxy.garageband.rocks') || (embedBaseHost && item.videoUrl.includes(embedBaseHost)) || item.videoUrl.includes('/embed/'))) || !!imdbId || !!tmdbNumId);
+        const hasDirectVideo = isDirectVideoUrl(item.videoUrl) || (!!item.videoUrl && !isExternalEmbedUrl(item.videoUrl, embedBaseHost) && !isVegaPlayUrl(item.videoUrl));
+        const isEmbed = !itemHasDrive && !hasDirectVideo && ((item.videoUrl && (item.videoUrl.includes('proxy.garageband.rocks') || (embedBaseHost && item.videoUrl.includes(embedBaseHost)) || item.videoUrl.includes('/embed/') || isVegaPlayUrl(item.videoUrl))) || !!imdbId || !!tmdbNumId);
 
-        const effectiveStreamId = imdbId || tmdbNumId;
+        const effectiveStreamId = tmdbNumId || imdbId;
+        const chosenServer: StreamServerKey =
+            (server === 'nxsha' || server === 'vegaplay')
+                ? server
+                : ((item.selectedServer === 'nxsha' || item.selectedServer === 'vegaplay')
+                    ? item.selectedServer
+                    : (item.videoUrl && isVegaPlayUrl(item.videoUrl)
+                        ? 'vegaplay'
+                        : getBaseContentServer(settings)));
 
-        let playableItem = { ...item };
+        let playableItem: Content = { ...item, selectedServer: chosenServer };
         if (itemHasDrive) {
             playableItem.movieDriveId = itemDriveId;
             if (isExternalEmbedUrl(playableItem.videoUrl, embedBaseHost)) {
@@ -1337,9 +1391,22 @@ const MainLayout = () => {
                 if (item.videoUrl && !isExternalEmbedUrl(item.videoUrl, embedBaseHost)) {
                     playableItem.videoUrl = item.videoUrl;
                 }
+            } else if (item.videoUrl && isVegaPlayUrl(item.videoUrl) && chosenServer === 'vegaplay') {
+                playableItem.videoUrl = item.videoUrl;
             } else {
                 const existingType = item.videoUrl ? parseEmbedContentType(item.videoUrl) : null;
-                const streamUrl = effectiveStreamId ? buildEmbedUrl(effectiveStreamId, existingType || item.type || 'movie', settings) : item.videoUrl;
+                const resolvedType = (existingType === 'tv' || item.type === 'tv') ? 'tv' : 'movie';
+                const serverId = chosenServer === 'vegaplay' ? (imdbId || '') : (effectiveStreamId || '');
+                const resumeSeason = Number((item as any).lastSeason) || undefined;
+                const resumeEpisode = Number((item as any).lastEpisode) || undefined;
+                const streamUrl = serverId
+                    ? buildServerEmbedUrl(serverId, resolvedType, chosenServer, {
+                        season: resolvedType === 'tv' ? resumeSeason : undefined,
+                        episode: resolvedType === 'tv' ? resumeEpisode : undefined,
+                        imdbId: imdbId || undefined,
+                        settings
+                    })
+                    : item.videoUrl;
                 if (streamUrl) {
                     playableItem.videoUrl = streamUrl;
                 }
@@ -1395,6 +1462,7 @@ const MainLayout = () => {
             const titleParam = (fullItem.title && fullItem.title !== 'undefined' && fullItem.title !== 'null')
                 ? `&title=${encodeURIComponent(fullItem.title.trim())}`
                 : '';
+            const serverParam = `&server=${encodeURIComponent(chosenServer)}`;
             const resumeSeason = Number((playableItem as any).lastSeason);
             const resumeEpisode = Number((playableItem as any).lastEpisode);
             const hasResumeEpisode = Number.isInteger(resumeSeason) && resumeSeason > 0 && Number.isInteger(resumeEpisode) && resumeEpisode > 0;
@@ -1403,7 +1471,7 @@ const MainLayout = () => {
                 : `/watch/${targetId}`;
             setViewingContent(null);
             setPlayingContent(fullItem);
-            navigate(`${watchBasePath}?mode=movie${titleParam}`, {
+            navigate(`${watchBasePath}?mode=movie${titleParam}${serverParam}`, {
                 replace: isFromBrowse,
                 state: {
                     item: fullItem,
@@ -2280,6 +2348,20 @@ const MainLayout = () => {
         return <Navigate to="/" replace />;
     };
 
+    const isWatchRoute = Boolean(playingContent && location.pathname.startsWith('/watch/'));
+    const hideBackgroundLayout = isWatchRoute || (isTv && Boolean(viewingContent && location.pathname.startsWith('/browse/')));
+
+    // Move heavy website catalog data to ROM (IndexedDB) and clear from RAM while VideoPlayer is active
+    useEffect(() => {
+        if (isLoading) return;
+        if (isWatchRoute) {
+            setHeroItems([]);
+            void hibernateCatalogToRom();
+        } else {
+            void restoreCatalogFromRom();
+        }
+    }, [isLoading, isWatchRoute, hibernateCatalogToRom, restoreCatalogFromRom]);
+
     if (isLoading) {
         return <Loader />;
     }
@@ -2328,7 +2410,7 @@ const MainLayout = () => {
             {/* Anime Intro Overlay */}
             {showAnimeIntro && <AnimeIntro mode={animeIntroMode} onComplete={handleIntroComplete} />}
 
-            {activeTab !== 'theatre' && (
+            {!hideBackgroundLayout && activeTab !== 'theatre' && (
                 <TopNav
                     activeTab={activeTab}
                     setTab={handleTabChange}
@@ -2339,11 +2421,13 @@ const MainLayout = () => {
                 />
             )}
 
-            <main>
-                {renderContent()}
-            </main>
+            {!hideBackgroundLayout && (
+                <main>
+                    {renderContent()}
+                </main>
+            )}
 
-            {activeTab !== 'theatre' && (
+            {!hideBackgroundLayout && activeTab !== 'theatre' && (
                 <>
                     <Footer onNavigate={handleNavigate} />
                     <MobileNav activeTab={activeTab} setTab={handleTabChange} currentProfile={currentProfile} />
@@ -2355,7 +2439,7 @@ const MainLayout = () => {
                 <Loader variant={location.pathname.startsWith('/watch/') ? 'watch' : 'details'} />
             )}
 
-            {viewingContent && location.pathname.startsWith('/browse/') && (
+            {!isWatchRoute && viewingContent && location.pathname.startsWith('/browse/') && (
                 <ContentDetails
                     content={viewingContent}
                     onClose={handleCloseDetails}
@@ -2364,7 +2448,7 @@ const MainLayout = () => {
                 />
             )}
 
-            {playingContent && location.pathname.startsWith('/watch/') && (
+            {isWatchRoute && playingContent && (
                 <ErrorBoundary
                     onClose={handleClosePlayer}
                     resetKey={playingContent.id}

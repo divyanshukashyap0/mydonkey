@@ -4,7 +4,7 @@ import { Search, Play, AlertCircle, Film, Loader2 } from 'lucide-react';
 import { findByIMDbId, fetchTMDBDetails, tmdbPosterUrl, tmdbBackdropUrl, mapTMDBGenres, TMDBDetail } from '../services/tmdbService';
 import { Content } from '../types';
 import { useStore } from '../context/StoreContext';
-import { buildEmbedUrl } from '../utils/embedUrl';
+import { buildEmbedUrl, extractIframeSrc, isCustomEmbedServerUrl, isVegaPlayUrl } from '../utils/embedUrl';
 
 const IMDbStreamPage: React.FC = () => {
     const { addToWatchHistory, settings } = useStore();
@@ -16,7 +16,7 @@ const IMDbStreamPage: React.FC = () => {
 
     const handleSearch = async (e: React.FormEvent) => {
         e.preventDefault();
-        const query = inputValue.trim();
+        const query = extractIframeSrc(inputValue);
         if (!query) return;
 
         setIsLoading(true);
@@ -24,6 +24,31 @@ const IMDbStreamPage: React.FC = () => {
         setResult(null);
 
         try {
+            // Case 0: Custom hosted embed server link (e.g. VegaPlay https://vegaplay.im/watch/tt21357150 or /video/xnhjs)
+            if (isCustomEmbedServerUrl(query)) {
+                const vegaImdbMatch = query.match(/(tt\d+)/i);
+                if (isVegaPlayUrl(query) && vegaImdbMatch) {
+                    const imdbId = vegaImdbMatch[1].toLowerCase();
+                    const detail = await findByIMDbId(imdbId);
+                    if (detail) {
+                        setResult({ detail, rawId: imdbId, customUrl: query });
+                        return;
+                    }
+                }
+                const slug = query.split('/').filter(Boolean).pop() || 'custom';
+                const detail: TMDBDetail = {
+                    id: 0,
+                    title: `VegaPlay Stream (${slug})`,
+                    overview: 'Streaming directly via VegaPlay server.',
+                    poster_path: null,
+                    backdrop_path: null,
+                    genres: [],
+                    vote_average: 0,
+                } as TMDBDetail;
+                setResult({ detail, rawId: `vegaplay_${slug}`, customUrl: query });
+                return;
+            }
+
             // Case 1: External embed link (e.g., https://proxy.garageband.rocks/embed/movie/597089)
             const embedMatch = query.match(/(?:embed|v)\/(movie|tv)\/(\d+)/i);
             if (embedMatch) {
@@ -89,12 +114,14 @@ const IMDbStreamPage: React.FC = () => {
         
         // Construct the mock Content object
         const mockItem: Content = {
-            id: rawId.startsWith('tt') ? `imdb_${rawId}` : `tmdb_${detail.id}`,
+            id: rawId.startsWith('vegaplay_') ? rawId : (rawId.startsWith('tt') ? `imdb_${rawId}` : `tmdb_${detail.id}`),
             title: detail.title || detail.name || 'Stream',
             type: isTv ? 'tv' : 'movie',
             imdbId: detail.imdb_id || (rawId.startsWith('tt') ? rawId : undefined),
-            tmdbId: detail.id,
+            tmdbId: detail.id || undefined,
             videoUrl: streamUrl,
+            youtubeId: '',
+            isManual: Boolean(customUrl && isCustomEmbedServerUrl(customUrl)),
             poster_path: detail.poster_path ? tmdbPosterUrl(detail.poster_path) : '',
             backdrop_path: detail.backdrop_path ? tmdbBackdropUrl(detail.backdrop_path) : '',
             overview: detail.overview || '',

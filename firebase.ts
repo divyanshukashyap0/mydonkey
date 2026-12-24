@@ -8,6 +8,7 @@ import {
   memoryLocalCache
 } from 'firebase/firestore';
 import { getAnalytics, isSupported } from 'firebase/analytics';
+import { isTvDevice } from './utils/tvMode';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -37,15 +38,22 @@ if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
 }
 
 // Resilient Firestore initialization:
-// Uses persistentMultipleTabManager so multi-tab, browser navigation, and HMR reloads coordinate safely without "Target ID already exists" collisions.
-// If IndexedDB storage is restricted or blocked by browser Tracking Prevention (Edge/Safari), gracefully falls back to memoryLocalCache.
+// On Smart TVs / Android TVs, use lightweight memoryLocalCache to avoid duplicating large IndexedDB website data alongside idbCache and triggering OOM crashes.
+// On desktop/mobile, cap persistentLocalCache at 25 MiB with multi-tab support and fall back cleanly to memoryLocalCache if restricted.
 let firestoreDb: any;
 try {
-  firestoreDb = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  });
+  if (isTvDevice()) {
+    firestoreDb = initializeFirestore(app, {
+      localCache: memoryLocalCache()
+    });
+  } else {
+    firestoreDb = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        cacheSizeBytes: 25 * 1024 * 1024,
+        tabManager: persistentMultipleTabManager()
+      })
+    });
+  }
 } catch {
   try {
     firestoreDb = getFirestore(app);

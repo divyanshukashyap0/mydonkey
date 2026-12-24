@@ -10,7 +10,7 @@ import {
     TMDBSearchResult, fetchTMDBSeason, tmdbStillUrl, extractTMDBTrailer,
     fetchTMDBEpisode, extractTMDBEpisodeVideo
 } from '../../../services/tmdbService';
-import { buildEmbedUrl, parseEmbedContentType, switchEmbedContentType, extractDriveId, isExternalEmbedUrl, isDirectVideoUrl } from '../../../utils/embedUrl';
+import { buildEmbedUrl, parseEmbedContentType, switchEmbedContentType, extractDriveId, isExternalEmbedUrl, isDirectVideoUrl, extractIframeSrc, isVegaPlayUrl, isCustomEmbedServerUrl } from '../../../utils/embedUrl';
 
 const MOVIE_GENRES = ["Action", "Adventure", "Comedy", "Drama", "Horror", "Sci-Fi", "Thriller", "Romance", "Documentary", "Animation"];
 const TV_GENRES = ["Drama", "Comedy", "Reality", "Action", "Sci-Fi", "Documentary", "Kids", "Mystery"];
@@ -230,9 +230,7 @@ const ContentManager = () => {
     };
 
     const extractVideoUrl = (url: string) => {
-        if (!url) return '';
-        const iframeMatch = url.match(/<iframe.*?src=["'](.*?)["']/);
-        return iframeMatch ? iframeMatch[1] : url;
+        return extractIframeSrc(url);
     };
 
     // --- Season & Episode Handlers ---
@@ -905,14 +903,14 @@ const ContentManager = () => {
                         {/* Movie Specific - Smart Source Input */}
                         {formData.type === 'movie' && (
                             <div>
-                                <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-2 mt-4">Movie Source (Drive or YouTube)</label>
+                                <label className="text-xs text-gray-500 uppercase font-bold flex items-center gap-2 mt-4">Movie Source (VegaPlay, Drive, R2, or YouTube)</label>
                                 <input className="w-full bg-black/50 border border-white/10 rounded p-2 outline-none"
-                                    value={formData.movieDriveId || formData.movieYoutubeId || ''}
+                                    value={formData.movieDriveId || formData.movieYoutubeId || (isCustomEmbedServerUrl(formData.videoUrl) ? formData.videoUrl : '') || ''}
                                     onChange={e => {
-                                        const val = e.target.value.trim();
+                                        const val = extractVideoUrl(e.target.value);
                                         if (extractYoutubeId(val).length === 11) {
                                             setFormData({ ...formData, movieYoutubeId: val, movieDriveId: '' });
-                                        } else if (isDirectVideoUrl(val)) {
+                                        } else if (isDirectVideoUrl(val) || isCustomEmbedServerUrl(val)) {
                                             setFormData({ ...formData, videoUrl: val, movieDriveId: '', movieYoutubeId: '' });
                                         } else {
                                             const driveId = extractDriveId(val);
@@ -922,7 +920,7 @@ const ContentManager = () => {
                                             setFormData({ ...formData, movieDriveId: val, movieYoutubeId: '', videoUrl: cleanVideoUrl });
                                         }
                                     }}
-                                    placeholder="Paste Drive Link, YouTube Link, or R2 Video URL" />
+                                    placeholder="Paste VegaPlay iframe/link, Drive Link, YouTube Link, or R2 Video URL" />
                                 {extractDriveId(formData.movieDriveId) && (
                                     <div className="mt-2 p-2.5 rounded-lg bg-yellow-500/10 border border-yellow-500/30 text-[11px] text-yellow-300/90 leading-relaxed flex items-start gap-2">
                                         <span className="font-bold shrink-0">💡 Drive Sharing:</span>
@@ -953,8 +951,8 @@ const ContentManager = () => {
                             </div>
                             <div className="text-[10px] text-gray-400 mb-2">
                                 {formData.isManual
-                                    ? '100% Manual Mode: Paste direct video link (MP4, MKV, HLS .m3u8, or Cloudflare R2). Automated external embed proxy links are disabled.'
-                                    : 'Overrides the primary source for playback. Direct MP4/HLS, or proxy embed URL (e.g. proxy.garageband.rocks).'}
+                                    ? '100% Manual Mode: Paste VegaPlay embed/URL, direct video link (MP4, MKV, HLS .m3u8, Cloudflare R2), or Drive link.'
+                                    : 'Overrides the primary source for playback. Supports VegaPlay embed/URL, direct MP4/HLS, or proxy embed URL.'}
                             </div>
                             <input
                                 className="w-full bg-black/50 border border-white/10 rounded p-2 outline-none font-mono text-sm focus:border-brand-red transition"
@@ -970,15 +968,21 @@ const ContentManager = () => {
                                             movieYoutubeId: '',
                                             videoUrl: ''
                                         });
-                                    } else if (formData.isManual && isExternalEmbedUrl(extractedVal, settings?.embedProxyBaseUrl)) {
-                                        alert("Notice: In 100% manual mode, external embed links are not used. Please enter a direct video link, Google Drive link, or YouTube link.");
+                                    } else if (formData.isManual && isExternalEmbedUrl(extractedVal, settings?.embedProxyBaseUrl) && !isCustomEmbedServerUrl(extractedVal)) {
+                                        alert("Notice: In 100% manual mode, external proxy links are not used. Please enter a VegaPlay link, direct video link, Google Drive link, or YouTube link.");
                                         setFormData({ ...formData, videoUrl: '' });
                                     } else {
                                         setFormData({ ...formData, videoUrl: extractedVal });
                                     }
                                 }}
-                                placeholder={formData.isManual ? "https://storage.example.com/video.mp4 or .m3u8" : "https://proxy.garageband.rocks/embed/movie/tt1234567"}
+                                placeholder={formData.isManual ? "https://vegaplay.im/video/... or video.mp4 / .m3u8" : "https://vegaplay.im/video/... or embed URL"}
                             />
+                            {isVegaPlayUrl(formData.videoUrl) && (
+                                <div className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-emerald-300 font-semibold flex items-center gap-2">
+                                    <Check size={13} className="shrink-0" />
+                                    <span>VegaPlay embed server detected — will play as primary source.</span>
+                                </div>
+                            )}
 
                             {/* Embed Proxy Content Type Quick Switcher (Only shown when NOT in 100% manual mode) */}
                             {!formData.isManual && (
@@ -1341,10 +1345,11 @@ const ContentManager = () => {
                                                                     const batchLines = lines.slice(i, i + 10);
                                                                     const batchResults = await Promise.all(batchLines.map(async (line, idx) => {
                                                                         const globalIdx = i + idx;
-                                                                        const url = line.trim();
+                                                                        const url = extractVideoUrl(line);
                                                                         const match = url.match(/[sS](\d+)\s*[eE](\d+)/);
                                                                         const isYt = extractYoutubeId(url).length === 11;
                                                                         const isDrive = extractDriveId(url).length > 20;
+                                                                        const isCustomEmbedOrDirect = isDirectVideoUrl(url) || isCustomEmbedServerUrl(url);
 
                                                                         const episodeNumber = match ? parseInt(match[2]) : ((season.episodes.length || 0) + globalIdx + 1);
 
@@ -1370,6 +1375,7 @@ const ContentManager = () => {
                                                                             title: epTitle,
                                                                             driveId: isDrive ? extractDriveId(url) : '',
                                                                             youtubeId: isYt ? extractYoutubeId(url) : '',
+                                                                            videoUrl: isCustomEmbedOrDirect ? url : '',
                                                                             duration: '',
                                                                             stillUrl: epStill
                                                                         };
@@ -1416,17 +1422,17 @@ const ContentManager = () => {
                                                                     <input
                                                                         value={ep.videoUrl || ep.driveId || ep.youtubeId || ''}
                                                                         onChange={e => {
-                                                                            const val = e.target.value.trim();
+                                                                            const val = extractVideoUrl(e.target.value);
                                                                             if (extractYoutubeId(val).length === 11) {
                                                                                 updateEpisode(season.id, ep.id, { youtubeId: val, driveId: '', videoUrl: '' });
-                                                                            } else if (isDirectVideoUrl(val)) {
+                                                                            } else if (isDirectVideoUrl(val) || isCustomEmbedServerUrl(val)) {
                                                                                 updateEpisode(season.id, ep.id, { videoUrl: val, driveId: '', youtubeId: '' });
                                                                             } else {
                                                                                 updateEpisode(season.id, ep.id, { driveId: val, youtubeId: '' });
                                                                             }
                                                                         }}
                                                                         className="bg-black/50 border border-white/10 rounded p-1.5 text-sm font-mono placeholder:text-gray-600 w-full"
-                                                                        placeholder="Source (Drive/R2/YT)"
+                                                                        placeholder="Source (VegaPlay/Drive/R2/YT)"
                                                                     />
                                                                     {/* Hidden input that appears on hover/focus for Player URL */}
                                                                     <input

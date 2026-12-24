@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Hls from 'hls.js';
-import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Settings, SkipForward, ArrowLeft, RotateCcw, RotateCw, Subtitles, Layers, BarChart2, Minimize, Headphones, Check, MessageSquare, Wifi, X, ExternalLink, Scan, Scaling, AlertCircle, RefreshCw, Zap, Sliders, Sparkles, ShieldCheck, ShieldOff, Copy, ChevronDown, ChevronLeft, ChevronRight, Server, Search, MousePointer2 } from 'lucide-react';
+import { Play, Pause, Volume2, Volume1, VolumeX, Maximize, Settings, SkipForward, ArrowLeft, RotateCcw, RotateCw, Subtitles, Layers, BarChart2, Minimize, Headphones, Check, MessageSquare, Wifi, X, ExternalLink, Scan, Scaling, AlertCircle, RefreshCw, Zap, Sliders, Sparkles, ShieldCheck, ShieldOff, Copy, ChevronDown, ChevronLeft, ChevronRight, Search, MousePointer2 } from 'lucide-react';
 import { Content, Season, Episode } from '../types';
 import StatsPanel from './StatsPanel';
 import DrivePlayer from './DrivePlayer';
@@ -11,23 +11,21 @@ import { useStore } from '../context/StoreContext';
 import { logUserActivity, incrementWatchTime } from '../utils/activityLogger';
 import { MoviVideo } from './MoviVideo';
 import {
-    buildEmbedUrl,
     parseEmbedContentType,
     extractDriveId,
     isExternalEmbedUrl,
     isDirectVideoUrl,
     getPlayableStreamUrl,
     buildServerEmbedUrl,
-    getNextFallbackServer,
     getBaseContentServer,
-    STREAM_SERVERS,
+    extractIframeSrc,
+    isVegaPlayUrl,
+    isCustomEmbedServerUrl,
     StreamServerKey,
-    STANDARD_SERVER_FALLBACK_ORDER,
-    ANIME_SERVER_FALLBACK_ORDER
 } from '../utils/embedUrl';
 import { soundBooster } from '../player/SoundBooster';
 import { useAdShield } from '../utils/useAdShield';
-import { fetchTMDBDetails, fetchTMDBSeason } from '../services/tmdbService';
+import { fetchTMDBDetails, fetchTMDBSeason, searchTMDBMulti } from '../services/tmdbService';
 import { saveContentTitle, setWebpageTitle } from '../utils/titleManager';
 import {
     getSeriesEpisodeProgress,
@@ -208,22 +206,9 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         setInitialLoad(false);
     }, []);
 
-    // Multi-Server Content Access & Auto-Fallback State (My Donkey Engine)
-    const isAnime = useMemo(() => {
-        return Boolean(
-            content.tags?.some(t => t.toLowerCase() === 'anime') ||
-            content.genres?.some(g => g.toLowerCase() === 'anime' || g.toLowerCase() === 'animation')
-        );
-    }, [content]);
-
-    const activeServer: StreamServerKey = 'nxsha';
+    // Multi-Server Content Access (Fixed server locked from ContentDetails / Site Settings)
+    const activeServer: StreamServerKey = getBaseContentServer(settings);
     const [audioTrack] = useState<'sub' | 'dub'>('sub');
-
-    useEffect(() => {
-        try {
-            localStorage.setItem('mydonkey_preferred_server', 'nxsha');
-        } catch { }
-    }, []);
 
 
     const isTV = Boolean(
@@ -842,12 +827,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
     const overrideDriveId = overrideUrl ? getDriveId(overrideUrl) : '';
 
     let finalYoutubeId = '';
-    if (overrideYoutubeId) {
+    if (isTrailerMode) {
+        finalYoutubeId = overrideYoutubeId || getYoutubeId(content.youtubeId || '');
+    } else if (overrideYoutubeId) {
         finalYoutubeId = overrideYoutubeId;
-    } else if (isMovieMode) {
-        finalYoutubeId = getYoutubeId(content.movieYoutubeId || '');
     } else {
-        finalYoutubeId = getYoutubeId(content.youtubeId || '');
+        finalYoutubeId = getYoutubeId(content.movieYoutubeId || '');
     }
 
     let finalDriveId = '';
@@ -877,46 +862,146 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         extractedImdbId ||
         content.id;
 
-    let directVideoUrl: string | null = null;
-    if (finalDriveId) {
-        // When admin enters a Drive link, external links (iframe embed) MUST NOT OPEN
-        directVideoUrl = null;
-    } else if (overrideUrl && isDirectVideoUrl(overrideUrl)) {
-        // Only lock to overrideUrl if it is an actual direct video file (MP4/HLS/Cloudflare)
-        directVideoUrl = overrideUrl;
-    } else if (isTV) {
-        const sNum = currentSeason?.seasonNumber || routeSeasonEp?.season || urlSeasonEp?.season || 1;
-        const eNum = currentEpisode?.episodeNumber || routeSeasonEp?.episode || urlSeasonEp?.episode || 1;
-        if (currentEpisode?.videoUrl && isDirectVideoUrl(currentEpisode.videoUrl)) {
-            directVideoUrl = currentEpisode.videoUrl;
-        } else if (targetContentId && !content.isManual) {
-            directVideoUrl = buildServerEmbedUrl(targetContentId, 'tv', activeServer, {
-                season: sNum,
-                episode: eNum,
-                audioTrack,
-                settings
-            });
-        } else if (content.videoUrl && isDirectVideoUrl(content.videoUrl)) {
-            directVideoUrl = content.videoUrl;
-        } else if (targetContentId) {
-            directVideoUrl = buildServerEmbedUrl(targetContentId, 'tv', activeServer, {
-                season: sNum,
-                episode: eNum,
-                audioTrack,
-                settings
-            });
+    // Detect explicit custom hosted server URLs (e.g. VegaPlay /video/... or direct MP4/HLS) on episode or content
+    const rawEpisodeCustomUrl = isTV ? extractIframeSrc(currentEpisode?.videoUrl || '') : '';
+    const rawContentCustomUrl = extractIframeSrc(overrideUrl || '');
+    const customVegaPlayUrl =
+        (rawEpisodeCustomUrl && isVegaPlayUrl(rawEpisodeCustomUrl))
+            ? rawEpisodeCustomUrl
+            : (rawContentCustomUrl && isVegaPlayUrl(rawContentCustomUrl))
+                ? rawContentCustomUrl
+                : '';
+    const customHostedUrl =
+        (rawEpisodeCustomUrl && (isDirectVideoUrl(rawEpisodeCustomUrl) || isCustomEmbedServerUrl(rawEpisodeCustomUrl)))
+            ? rawEpisodeCustomUrl
+            : (rawContentCustomUrl && (isDirectVideoUrl(rawContentCustomUrl) || isCustomEmbedServerUrl(rawContentCustomUrl)))
+                ? rawContentCustomUrl
+                : '';
+
+    const sNumForServer = currentSeason?.seasonNumber || routeSeasonEp?.season || urlSeasonEp?.season || 1;
+    const eNumForServer = currentEpisode?.episodeNumber || routeSeasonEp?.episode || urlSeasonEp?.episode || 1;
+
+    // Resolve TMDB + IMDb IDs from TMDB if not stored on the item so every server has a fixed, valid URL
+    const [hydratedImdbId, setHydratedImdbId] = useState<string>('');
+    const [hydratedTmdbId, setHydratedTmdbId] = useState<string>('');
+    const [isResolvingImdb, setIsResolvingImdb] = useState<boolean>(false);
+
+    useEffect(() => {
+        setHydratedImdbId('');
+        setHydratedTmdbId('');
+        const knownTmdb = content.tmdbId || (/^\d+$/.test(String(targetContentId)) ? parseInt(String(targetContentId), 10) : 0);
+        if ((extractedImdbId && knownTmdb) || isTrailerMode || finalDriveId || content.isManual) {
+            setIsResolvingImdb(false);
+            return;
         }
-    } else if (targetContentId && !finalDriveId && !finalYoutubeId && !content.isManual) {
-        // Movie streaming server selection
-        directVideoUrl = buildServerEmbedUrl(targetContentId, 'movie', activeServer, {
+        let cancelled = false;
+        setIsResolvingImdb(true);
+        (async () => {
+            try {
+                let detail: any = null;
+                if (knownTmdb) {
+                    const reqType: 'movie' | 'tv' = isTV ? 'tv' : 'movie';
+                    try { detail = await fetchTMDBDetails(knownTmdb, reqType); } catch { }
+                    if (!detail || !detail.id) {
+                        try { detail = await fetchTMDBDetails(knownTmdb, reqType === 'tv' ? 'movie' : 'tv'); } catch { }
+                    }
+                } else if (content.title && !isDirectVideoUrl(rawContentCustomUrl)) {
+                    const hits = await searchTMDBMulti(content.title);
+                    const matched = hits.find(h => (isTV ? h.media_type === 'tv' : h.media_type === 'movie')) || hits[0];
+                    if (matched?.id) {
+                        const hitType: 'movie' | 'tv' = matched.media_type === 'tv' ? 'tv' : 'movie';
+                        try { detail = await fetchTMDBDetails(matched.id, hitType); } catch { }
+                    }
+                }
+                if (cancelled || !detail || !detail.id) return;
+                setHydratedTmdbId(String(detail.id));
+                const foundImdb = detail?.external_ids?.imdb_id || (detail as any)?.imdb_id || '';
+                if (foundImdb && /^tt\d+$/i.test(foundImdb)) {
+                    setHydratedImdbId(foundImdb.toLowerCase());
+                }
+            } catch {
+            } finally {
+                if (!cancelled) setIsResolvingImdb(false);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [content.id, content.tmdbId, content.title, content.isManual, targetContentId, extractedImdbId, isTV, isTrailerMode, finalDriveId, rawContentCustomUrl]);
+
+    const effectiveImdbId = extractedImdbId || hydratedImdbId;
+    const effectiveNxshaId =
+        content.tmdbId ||
+        hydratedTmdbId ||
+        (typeof targetContentId === 'string' && /^\d+$/.test(targetContentId) ? targetContentId : '') ||
+        effectiveImdbId;
+
+    const urlServerParam = new URLSearchParams(location.search).get('server');
+    const lockedServer: StreamServerKey =
+        (urlServerParam === 'nxsha' || urlServerParam === 'vegaplay')
+            ? urlServerParam
+            : ((content.selectedServer === 'nxsha' || content.selectedServer === 'vegaplay')
+                ? content.selectedServer
+                : (customVegaPlayUrl ? 'vegaplay' : activeServer));
+
+    const nxshaServerUrl = (effectiveNxshaId && !finalDriveId && !content.isManual)
+        ? buildServerEmbedUrl(effectiveNxshaId, isTV ? 'tv' : 'movie', 'nxsha', {
+            season: isTV ? sNumForServer : undefined,
+            episode: isTV ? eNumForServer : undefined,
+            imdbId: effectiveImdbId || undefined,
             audioTrack,
             settings
-        });
+        })
+        : '';
+
+    const vegaplayServerUrl = customVegaPlayUrl
+        || ((effectiveImdbId && !finalDriveId && !content.isManual)
+            ? buildServerEmbedUrl(effectiveImdbId, isTV ? 'tv' : 'movie', 'vegaplay', {
+                season: isTV ? sNumForServer : undefined,
+                episode: isTV ? eNumForServer : undefined,
+                imdbId: effectiveImdbId,
+                audioTrack,
+                settings
+            })
+            : '');
+
+    // Wait briefly for ID resolution when the selected server still lacks its required IMDb/TMDB ID
+    const waitingForServerResolution = Boolean(
+        !isTrailerMode &&
+        !finalDriveId &&
+        !content.isManual &&
+        isResolvingImdb &&
+        ((lockedServer === 'vegaplay' && !vegaplayServerUrl) ||
+            (lockedServer === 'nxsha' && !nxshaServerUrl && !customHostedUrl))
+    );
+
+    let directVideoUrl: string | null = null;
+    if (isTrailerMode || finalDriveId || waitingForServerResolution) {
+        // When watching trailer, using Drive link, or waiting for ID resolution, avoid premature iframe load
+        directVideoUrl = null;
+    } else if (lockedServer === 'vegaplay') {
+        if (vegaplayServerUrl) {
+            directVideoUrl = vegaplayServerUrl;
+        } else if (customHostedUrl) {
+            directVideoUrl = customHostedUrl;
+        } else if (nxshaServerUrl) {
+            // Only fall back to Nxsha if title truly has no IMDb ID after lookup
+            directVideoUrl = nxshaServerUrl;
+        }
+    } else if (lockedServer === 'nxsha') {
+        if (customHostedUrl && !isVegaPlayUrl(customHostedUrl)) {
+            directVideoUrl = customHostedUrl;
+        } else if (nxshaServerUrl) {
+            directVideoUrl = nxshaServerUrl;
+        } else if (customHostedUrl) {
+            directVideoUrl = customHostedUrl;
+        } else if (vegaplayServerUrl) {
+            directVideoUrl = vegaplayServerUrl;
+        }
+    } else if (customHostedUrl) {
+        directVideoUrl = customHostedUrl;
+    } else if (nxshaServerUrl) {
+        directVideoUrl = nxshaServerUrl;
     } else if (overrideUrl && !overrideDriveId && !overrideYoutubeId) {
-        directVideoUrl = buildServerEmbedUrl(targetContentId || overrideUrl, 'movie', activeServer, {
-            audioTrack,
-            settings
-        });
+        directVideoUrl = overrideUrl;
     } else {
         directVideoUrl = overrideUrl || null;
     }
@@ -2202,12 +2287,21 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         const activeSeason = currentSeason?.seasonNumber || initialTargetSeason;
         const activeEpisode = currentEpisode?.episodeNumber || initialTargetEpisode;
 
-        // Keep Nxsha embed URLs directly, with active season & episode for TV
-        if (trimmed.includes('nxsha.space')) {
-            if (isTV && activeSeason && activeEpisode) {
-                if (trimmed.includes('/embed/tv/')) {
-                    return trimmed.replace(/\/embed\/tv\/([^\/]+)(?:\/\d+\/\d+)?/, `/embed/tv/$1/${activeSeason}/${activeEpisode}`);
-                }
+        // Keep explicit custom hosted embed URLs (e.g. VegaPlay), updating TV season/episode if present
+        if (isCustomEmbedServerUrl(trimmed) || isDirectVideoUrl(trimmed)) {
+            const cleanUrl = extractIframeSrc(trimmed);
+            if (isVegaPlayUrl(cleanUrl) && isTV && activeSeason && activeEpisode && /\/series\/[^/]+\/s-\d+\/ep-\d+/i.test(cleanUrl)) {
+                const sPad = String(activeSeason).padStart(2, '0');
+                const ePad = String(activeEpisode).padStart(2, '0');
+                return cleanUrl.replace(/\/s-\d+\/ep-\d+/i, `/s-${sPad}/ep-${ePad}`);
+            }
+            return cleanUrl;
+        }
+
+        // Keep Nxsha (or /embed/tv|movie/) URLs directly, with active season & episode for TV
+        if (trimmed.includes('nxsha.space') || trimmed.includes('/embed/tv/') || trimmed.includes('/embed/movie/')) {
+            if (isTV && activeSeason && activeEpisode && trimmed.includes('/embed/tv/')) {
+                return trimmed.replace(/\/embed\/tv\/([^\/]+)(?:\/\d+\/\d+)?/, `/embed/tv/$1/${activeSeason}/${activeEpisode}`);
             }
             return trimmed;
         }
@@ -2219,18 +2313,21 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
             return url;
         }
 
-        // Route IMDb IDs, legacy proxy URLs, or legacy server URLs to Nxsha
+        // Route raw IMDb IDs, legacy proxy URLs, or legacy server URLs to the active locked server
         if (
             trimmed.includes('imdb.com') ||
             /^tt\d+$/.test(trimmed) ||
             trimmed.includes('proxy.garageband.rocks') ||
             (embedBaseHost && trimmed.includes(embedBaseHost))
         ) {
-            const idForNxsha = content.tmdbId || imdbMatch?.[1];
-            if (idForNxsha) {
-                return buildServerEmbedUrl(idForNxsha, fallbackType, 'nxsha', {
+            const idForServer = lockedServer === 'vegaplay'
+                ? (effectiveImdbId || imdbMatch?.[1])
+                : (content.tmdbId || effectiveImdbId || imdbMatch?.[1]);
+            if (idForServer) {
+                return buildServerEmbedUrl(idForServer, fallbackType, lockedServer, {
                     season: activeSeason,
                     episode: activeEpisode,
+                    imdbId: effectiveImdbId || imdbMatch?.[1],
                     audioTrack,
                     settings
                 });
@@ -2242,7 +2339,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
     const finalUrl = useMemo(
         () => getFinalVideoUrl(directVideoUrl || ''),
-        [directVideoUrl, isTV, settings, embedBaseHost, audioTrack, content.tmdbId, currentSeason?.seasonNumber, currentEpisode?.episodeNumber, initialTargetSeason, initialTargetEpisode]
+        [directVideoUrl, isTV, settings, embedBaseHost, audioTrack, content.tmdbId, lockedServer, effectiveImdbId, currentSeason?.seasonNumber, currentEpisode?.episodeNumber, initialTargetSeason, initialTargetEpisode]
     );
 
     // Dynamically update document title to movie/show (and episode) name during playback
@@ -2281,13 +2378,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
         const targetId = nextItem.id || (nextItem.tmdbId ? `tmdb_${nextItem.tmdbId}` : (nextItem.imdbId ? `imdb_${nextItem.imdbId}` : ''));
         if (!targetId) return;
         const titleParam = nextItem.title ? `&title=${encodeURIComponent(nextItem.title)}` : '';
-        navigate(`/watch/${encodeURIComponent(targetId)}?mode=movie${titleParam}`, {
+        navigate(`/watch/${encodeURIComponent(targetId)}?mode=movie${titleParam}&server=${encodeURIComponent(lockedServer)}`, {
             state: {
-                item: { ...nextItem, id: targetId, playMode: 'movie' },
+                item: { ...nextItem, id: targetId, playMode: 'movie', selectedServer: lockedServer },
                 from: '/'
             }
         });
-    }, [onSelectContent, navigate]);
+    }, [onSelectContent, navigate, lockedServer]);
 
     const handleOpenTheatreFromPlayer = useCallback(() => {
         const cid = content.tmdbId || (typeof content.id === 'string' ? content.id.replace(/^(tmdb_|imdb_)/, '') : content.id);
@@ -2598,7 +2695,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                 />
                             ) : finalUrl ? (
                                 <iframe
-                                    key={`embed-${content.id}`}
+                                    key={`embed-${content.id}-${lockedServer}-${sNumForServer}-${eNumForServer}`}
                                     ref={embedIframeRef}
                                     tabIndex={0}
                                     data-tv-focusable="true"
@@ -2612,7 +2709,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
                                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                                     allowFullScreen
                                     scrolling="no"
-                                    referrerPolicy="origin"
+                                    referrerPolicy="origin-when-cross-origin"
                                     title={content.title}
                                     onLoad={handleIframeLoad}
                                     onError={handleIframeError}
@@ -2867,7 +2964,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({ content, onClose, onSelectCon
 
                     {/* RIGHT: Compact Action Cluster (No overflow on smartphones) */}
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                        {/* Android APK Air-Mouse Cursor Toggle (allows clicking Nxsha server/subtitles/quality via TV remote D-pad) */}
+                        {/* Android APK Air-Mouse Cursor Toggle (allows clicking server/subtitles/quality via TV remote D-pad) */}
                         {hasAndroidAirMouse && (
                             <button
                                 type="button"

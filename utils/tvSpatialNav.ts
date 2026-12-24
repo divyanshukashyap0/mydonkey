@@ -355,13 +355,26 @@ export function initTvSpatialNavigation(): () => void {
         }
     };
 
-    let rafId: number | null = null;
-    const observer = new MutationObserver(() => {
-        if (rafId !== null) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-            rafId = null;
+    let syncTimerId: ReturnType<typeof setTimeout> | null = null;
+    const observer = new MutationObserver((mutations) => {
+        // Ignore text/attribute/player-timer ticks unless a new element tree was mounted
+        let hasElementInsertion = false;
+        for (const m of mutations) {
+            for (let i = 0; i < m.addedNodes.length; i++) {
+                if (m.addedNodes[i].nodeType === 1) {
+                    hasElementInsertion = true;
+                    break;
+                }
+            }
+            if (hasElementInsertion) break;
+        }
+        if (!hasElementInsertion) return;
+
+        if (syncTimerId !== null) clearTimeout(syncTimerId);
+        syncTimerId = setTimeout(() => {
+            syncTimerId = null;
             syncDialogFocus();
-        });
+        }, 120);
     });
 
     if (document.body) {
@@ -373,7 +386,7 @@ export function initTvSpatialNavigation(): () => void {
 
     return () => {
         observer.disconnect();
-        if (rafId !== null) cancelAnimationFrame(rafId);
+        if (syncTimerId !== null) clearTimeout(syncTimerId);
         window.removeEventListener('keydown', handleKeyDown, true);
         window.removeEventListener('pointerdown', handlePointerDown, true);
         clearKbdAttribute();

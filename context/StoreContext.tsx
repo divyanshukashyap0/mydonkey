@@ -135,6 +135,8 @@ interface StoreContextType {
     incrementLikes: (contentId: string) => Promise<void>;
     publishCatalog: () => Promise<void>;
     fetchContentById: (id: string) => Promise<Content | null>;
+    hibernateCatalogToRom: () => Promise<void>;
+    restoreCatalogFromRom: () => Promise<void>;
     likedContent: string[];
     toggleLike: (contentId: string) => Promise<void>;
 }
@@ -368,6 +370,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const localSectionsVersionRef = React.useRef(parseInt(localStorage.getItem('sectionsVersion') || '0'));
     const fetchedContentDocsRef = useRef<Map<string, Content>>(new Map());
     const inFlightDocFetchesRef = useRef<Map<string, Promise<Content | null>>>(new Map());
+    const isHibernatedRef = useRef<boolean>(false);
+    const latestContentRef = useRef<Content[]>(content);
+    const latestSectionsRef = useRef<Section[]>(sections);
+    const latestPagesRef = useRef<Page[]>(pages);
+    latestContentRef.current = content;
+    latestSectionsRef.current = sections;
+    latestPagesRef.current = pages;
 
     // Helper to heal broken/dummy poster and backdrop URLs and synchronize with curated catalog
     const healAndMergeCatalog = useCallback((existing: Content[]): Content[] => {
@@ -764,21 +773,21 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                 if (isMounted) {
                     if (cachedContent && cachedContent.length > 0) {
                         const healed = healAndMergeCatalog(cachedContent);
-                        setContent(healed);
+                        if (!isHibernatedRef.current) setContent(healed);
                         if (cachedVer) localContentVersionRef.current = cachedVer;
                         idbSet('cachedContent', healed).catch(() => {});
                     } else {
-                        setContent(FALLBACK_CATALOG);
+                        if (!isHibernatedRef.current) setContent(FALLBACK_CATALOG);
                         idbSet('cachedContent', FALLBACK_CATALOG).catch(() => {});
                     }
                     if (cachedSections && cachedSections.length > 0) {
                         const cleaned = sanitizeSections(cachedSections);
-                        setSections(cleaned);
+                        if (!isHibernatedRef.current) setSections(cleaned);
                         if (cleaned.length !== cachedSections.length) {
                             idbSet('cachedSections', cleaned).catch(() => {});
                         }
                         if (cachedSecVer) localSectionsVersionRef.current = cachedSecVer;
-                    } else {
+                    } else if (!isHibernatedRef.current) {
                         setSections(sanitizeSections(FALLBACK_SECTIONS));
                     }
                 }
@@ -839,7 +848,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
                     if (freshContent.length > 0) {
                         const healed = healAndMergeCatalog(freshContent);
-                        setContent(healed);
+                        if (!isHibernatedRef.current) setContent(healed);
                         localContentVersionRef.current = serverContentVersion;
                         idbSet('cachedContent', healed).catch(() => {});
                         idbSet('contentVersion', serverContentVersion).catch(() => {});
@@ -867,7 +876,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
                     if (freshSections.length > 0) {
                         const cleaned = sanitizeSections(freshSections);
-                        setSections(cleaned);
+                        if (!isHibernatedRef.current) setSections(cleaned);
                         localSectionsVersionRef.current = serverSectionsVersion;
                         idbSet('cachedSections', cleaned).catch(() => {});
                         idbSet('sectionsVersion', serverSectionsVersion).catch(() => {});
@@ -876,56 +885,67 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             }
         }, (error) => {
             handleQuotaExceededRef.current();
+            if (isHibernatedRef.current) return;
 
             // FAILSAFE: Try to load from IndexedDB / Cache
             idbGet<Content[]>('cachedContent').then(cached => {
+                if (isHibernatedRef.current) return;
                 if (cached && cached.length > 0) {
                     const healed = healAndMergeCatalog(cached);
                     setContent(healed);
                 } else {
                     getDocsFromCache(collection(db, 'content')).then(snap => {
+                        if (isHibernatedRef.current) return;
                         if (!snap.empty) {
                             const healed = healAndMergeCatalog(snap.docs.map(d => ({ ...d.data(), id: d.id } as Content)));
                             setContent(healed);
                         } else {
                             setContent(FALLBACK_CATALOG);
                         }
-                    }).catch(() => { setContent(FALLBACK_CATALOG); });
+                    }).catch(() => { if (!isHibernatedRef.current) setContent(FALLBACK_CATALOG); });
                 }
-            }).catch(() => { setContent(FALLBACK_CATALOG); });
+            }).catch(() => { if (!isHibernatedRef.current) setContent(FALLBACK_CATALOG); });
 
             idbGet<Section[]>('cachedSections').then(cached => {
+                if (isHibernatedRef.current) return;
                 if (cached && cached.length > 0) setSections(sanitizeSections(cached));
                 else {
                     getDocsFromCache(query(collection(db, 'sections'), orderBy('order'))).then(snap => {
+                        if (isHibernatedRef.current) return;
                         if (!snap.empty) setSections(sanitizeSections(snap.docs.map(d => ({ ...d.data(), id: d.id } as Section))));
                         else setSections(sanitizeSections(FALLBACK_SECTIONS));
-                    }).catch(() => { setSections(sanitizeSections(FALLBACK_SECTIONS)); });
+                    }).catch(() => { if (!isHibernatedRef.current) setSections(sanitizeSections(FALLBACK_SECTIONS)); });
                 }
-            }).catch(() => { setSections(sanitizeSections(FALLBACK_SECTIONS)); });
+            }).catch(() => { if (!isHibernatedRef.current) setSections(sanitizeSections(FALLBACK_SECTIONS)); });
         });
 
         // Plans: Fetch once with getDocs and cache (capped at 5 seconds)
         withTimeout(getDocs(collection(db, 'plans')), 5000).then(snap => {
             if (!snap.empty) firebaseDataReceivedRef.current = true;
             const data = snap.docs.map(d => ({ ...d.data(), id: d.id } as Plan));
-            setPlans(data);
+            if (!isHibernatedRef.current) setPlans(data);
             try { localStorage.setItem('cachedPlans', JSON.stringify(data)); } catch (e) { }
         }).catch((err) => {
             handleQuotaExceededRef.current();
             getDocsFromCache(collection(db, 'plans')).then(snap => {
-                if (!snap.empty) setPlans(snap.docs.map(d => ({ ...d.data(), id: d.id } as Plan)));
+                if (!snap.empty && !isHibernatedRef.current) setPlans(snap.docs.map(d => ({ ...d.data(), id: d.id } as Plan)));
             }).catch(() => {});
         });
 
         // Pages: Fetch once with getDocs (capped at 5 seconds)
         withTimeout(getDocs(collection(db, 'pages')), 5000).then(snap => {
             if (!snap.empty) firebaseDataReceivedRef.current = true;
-            setPages(snap.docs.map(d => ({ ...d.data(), id: d.id } as Page)));
+            const pageList = snap.docs.map(d => ({ ...d.data(), id: d.id } as Page));
+            idbSet('cachedPages', pageList).catch(() => {});
+            if (!isHibernatedRef.current) setPages(pageList);
         }).catch((err) => {
             handleQuotaExceededRef.current();
             getDocsFromCache(collection(db, 'pages')).then(snap => {
-                if (!snap.empty) setPages(snap.docs.map(d => ({ ...d.data(), id: d.id } as Page)));
+                if (!snap.empty) {
+                    const pageList = snap.docs.map(d => ({ ...d.data(), id: d.id } as Page));
+                    idbSet('cachedPages', pageList).catch(() => {});
+                    if (!isHibernatedRef.current) setPages(pageList);
+                }
             }).catch(() => {});
         });
 
@@ -950,6 +970,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
         const qUsers = query(collection(db, 'users'));
         const handleDocs = (docs: any[]) => {
+            if (isHibernatedRef.current) return;
             const list = docs.map(d => ({ uid: d.id, ...d.data() } as AppUser));
             list.sort((a, b) => {
                 const timeA = new Date(a.lastActiveAt || a.lastLoginAt || a.createdAt || 0).getTime();
@@ -2031,6 +2052,74 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         return content.filter(item => item.isExclusive);
     }, [content]);
 
+    const hibernateCatalogToRom = useCallback(async () => {
+        if (isHibernatedRef.current) return;
+        isHibernatedRef.current = true;
+
+        const curContent = latestContentRef.current;
+        const curSections = latestSectionsRef.current;
+        const curPages = latestPagesRef.current;
+
+        const [contentSaved, sectionsSaved, pagesSaved] = await Promise.all([
+            curContent.length > 0 ? idbSet('cachedContent', curContent).catch(() => false) : idbGet<Content[]>('cachedContent').then(c => Boolean(c && c.length > 0)).catch(() => false),
+            curSections.length > 0 ? idbSet('cachedSections', curSections).catch(() => false) : idbGet<Section[]>('cachedSections').then(s => Boolean(s && s.length > 0)).catch(() => false),
+            curPages.length > 0 ? idbSet('cachedPages', curPages).catch(() => false) : Promise.resolve(true),
+        ]);
+
+        if (!isHibernatedRef.current) return;
+
+        fetchedContentDocsRef.current.clear();
+        inFlightDocFetchesRef.current.clear();
+        setUsers([]);
+        setContentRequests([]);
+        setPlans([]);
+
+        if (contentSaved) setContent([]);
+        if (sectionsSaved) setSections([]);
+        if (pagesSaved) setPages([]);
+    }, []);
+
+    const restoreCatalogFromRom = useCallback(async () => {
+        if (!isHibernatedRef.current) return;
+        isHibernatedRef.current = false;
+
+        try {
+            const [cachedContent, cachedSections, cachedPages] = await Promise.all([
+                idbGet<Content[]>('cachedContent').catch(() => null),
+                idbGet<Section[]>('cachedSections').catch(() => null),
+                idbGet<Page[]>('cachedPages').catch(() => null),
+            ]);
+
+            if (isHibernatedRef.current) return;
+
+            if (cachedContent && cachedContent.length > 0) {
+                setContent(cachedContent);
+            } else if (latestContentRef.current.length === 0) {
+                setContent(FALLBACK_CATALOG);
+            }
+
+            if (cachedSections && cachedSections.length > 0) {
+                setSections(sanitizeSections(cachedSections));
+            } else if (latestSectionsRef.current.length === 0) {
+                setSections(sanitizeSections(FALLBACK_SECTIONS));
+            }
+
+            if (cachedPages && cachedPages.length > 0) {
+                setPages(cachedPages);
+            }
+
+            try {
+                const cachedPlansRaw = localStorage.getItem('cachedPlans');
+                if (cachedPlansRaw) setPlans(JSON.parse(cachedPlansRaw));
+            } catch {}
+        } catch {
+            if (!isHibernatedRef.current && latestContentRef.current.length === 0) {
+                setContent(FALLBACK_CATALOG);
+                setSections(sanitizeSections(FALLBACK_SECTIONS));
+            }
+        }
+    }, []);
+
     const contextValue = useMemo(() => ({
         isAuthenticated,
         isLoading,
@@ -2135,7 +2224,9 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             }
         },
         publishCatalog,
-        fetchContentById
+        fetchContentById,
+        hibernateCatalogToRom,
+        restoreCatalogFromRom
     }), [
         isAuthenticated,
         isLoading,
@@ -2160,6 +2251,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         db,
         publishCatalog,
         fetchContentById,
+        hibernateCatalogToRom,
+        restoreCatalogFromRom,
         likedContent
     ]);
 

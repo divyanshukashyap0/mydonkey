@@ -8,8 +8,8 @@ export const DEFAULT_TV_TYPE = 'tv';
 /**
  * Gets the configured base content provider server key or falls back to 'nxsha'.
  */
-export const getBaseContentServer = (_settings?: Partial<SiteSettings>): StreamServerKey => {
-    return 'nxsha';
+export const getBaseContentServer = (settings?: Partial<SiteSettings>): StreamServerKey => {
+    return settings?.baseContentServer === 'vegaplay' ? 'vegaplay' : 'nxsha';
 };
 
 /**
@@ -144,6 +144,7 @@ export const isExternalEmbedUrl = (url?: string, embedBaseHost?: string): boolea
         lower.includes('zxcstream.xyz') ||
         lower.includes('bingr.one') ||
         lower.includes('nxsha.space') ||
+        lower.includes('vegaplay.im') ||
         lower.includes('vidlink.pro') ||
         lower.includes('vidnest.fun') ||
         lower.includes('megaplay.buzz') ||
@@ -183,6 +184,40 @@ export const isDirectVideoUrl = (url?: string): boolean => {
 };
 
 /**
+ * Extracts the URL from pasted HTML iframe embed snippets
+ * (e.g. `<div ...><iframe src="https://vegaplay.im/video/xnhjs" ...></iframe></div>`)
+ * or returns the trimmed URL string as-is.
+ */
+export const extractIframeSrc = (input?: string): string => {
+    if (!input) return '';
+    const trimmed = input.trim();
+    if (!trimmed) return '';
+    const match = trimmed.match(/<iframe[^>]*\bsrc\s*=\s*["']([^"']+)["']/i);
+    return match?.[1] ? match[1].trim() : trimmed;
+};
+
+/**
+ * Checks whether a URL is a VegaPlay video embed URL (e.g. https://vegaplay.im/video/xnhjs).
+ */
+export const isVegaPlayUrl = (url?: string): boolean => {
+    if (!url) return false;
+    const clean = extractIframeSrc(url).toLowerCase();
+    return /^https?:\/\/([a-z0-9-]+\.)?vegaplay\.im\//i.test(clean);
+};
+
+/**
+ * Checks whether a URL is an explicit custom hosted embed server URL (such as VegaPlay)
+ * that should play directly rather than being replaced by automated TMDB/IMDb Nxsha URLs.
+ */
+export const isCustomEmbedServerUrl = (url?: string): boolean => {
+    if (!url) return false;
+    const clean = extractIframeSrc(url);
+    if (!/^https?:\/\//i.test(clean)) return false;
+    if (isVegaPlayUrl(clean)) return true;
+    return false;
+};
+
+/**
  * Resolves a video source URL to ensure it is playable in-browser.
  * URLs on Cloudflare R2 that lack CORS headers are wrapped in the /api/stream proxy.
  */
@@ -200,7 +235,7 @@ export const getPlayableStreamUrl = (url?: string): string => {
     return trimmed;
 };
 
-// ── Stream Server Access (My Donkey — Nxsha Only) ────────────────────────────
+// ── Stream Server Access (My Donkey — Nxsha & VegaPlay) ─────────────────────
 
 export interface StreamServerOption {
     key: StreamServerKey;
@@ -214,11 +249,12 @@ export interface StreamServerOption {
 
 export const STREAM_SERVERS: StreamServerOption[] = [
     { key: 'nxsha', name: 'Nxsha', tag: 'HD + Subs', description: 'High definition with multilingual subtitles', hasSubtitles: true },
+    { key: 'vegaplay', name: 'VegaPlay', tag: 'IMDb + Fast', description: 'VegaPlay streaming server (vegaplay.im/tt... & /series/tt.../s-01/ep-01)', hasSubtitles: true },
 ];
 
-export const STANDARD_SERVER_FALLBACK_ORDER: StreamServerKey[] = ['nxsha'];
+export const STANDARD_SERVER_FALLBACK_ORDER: StreamServerKey[] = ['nxsha', 'vegaplay'];
 
-export const ANIME_SERVER_FALLBACK_ORDER: StreamServerKey[] = ['nxsha'];
+export const ANIME_SERVER_FALLBACK_ORDER: StreamServerKey[] = ['nxsha', 'vegaplay'];
 
 export interface ServerEmbedOptions {
     season?: number;
@@ -227,47 +263,73 @@ export interface ServerEmbedOptions {
     recloudSource?: 'hd-1' | 'hd-2';
     animeId?: number | null;
     animeMalId?: number | null;
+    imdbId?: string;
     settings?: Partial<SiteSettings>;
 }
 
 /**
- * Returns the fallback server order (Nxsha only).
+ * Returns the fallback server order starting with the configured primary server.
  */
 export const getFallbackOrder = (
-    _baseServer: StreamServerKey = 'nxsha',
+    baseServer: StreamServerKey = 'nxsha',
     _isAnime: boolean = false
 ): StreamServerKey[] => {
-    return ['nxsha'];
+    return baseServer === 'vegaplay' ? ['vegaplay', 'nxsha'] : ['nxsha', 'vegaplay'];
 };
 
 /**
- * Builds an embed URL using the Nxsha streaming server.
+ * Builds an embed URL using the configured streaming server (Nxsha or VegaPlay).
  * Accepts either a numeric TMDB ID or IMDb ID (tt...) or content ID.
  */
 export const buildServerEmbedUrl = (
     id: string | number,
     type: 'movie' | 'tv' | string = 'movie',
-    _serverKey?: StreamServerKey,
+    serverKey?: StreamServerKey,
     options: ServerEmbedOptions = {}
 ): string => {
     const rawId = String(id || '').trim();
     if (!rawId) return '';
 
+    const resolvedServer: StreamServerKey = serverKey === 'vegaplay' || serverKey === 'nxsha'
+        ? serverKey
+        : getBaseContentServer(options.settings);
+
     const cleanNumeric = rawId.replace(/^(tmdb_|imdb_)/, '');
     const numId = parseInt(cleanNumeric, 10);
-    const hasNum = !isNaN(numId) && numId > 0;
-    const imdbId = rawId.startsWith('tt') ? rawId : (rawId.startsWith('imdb_') ? rawId.replace('imdb_', '') : '');
+    const hasNum = !isNaN(numId) && numId > 0 && /^\d+$/.test(cleanNumeric);
+    const explicitImdb = options.imdbId ? String(options.imdbId).trim() : '';
+    const imdbMatch = explicitImdb.match(/(tt\d+)/i) || rawId.match(/(tt\d+)/i);
+    const imdbId = imdbMatch ? imdbMatch[1].toLowerCase() : '';
 
     const s = Math.max(1, options.season || 1);
     const e = Math.max(1, options.episode || 1);
 
-    // Check for custom Nxsha base URL override in site settings
-    const customBase =
-        options.settings?.serverBaseUrls?.nxsha ||
-        (options.settings?.baseContentServerUrl ? options.settings.baseContentServerUrl.trim().replace(/\/+$/, '') : '');
+    if (resolvedServer === 'vegaplay') {
+        const customVegaBase =
+            options.settings?.serverBaseUrls?.vegaplay ||
+            (options.settings?.baseContentServer === 'vegaplay' && options.settings?.baseContentServerUrl
+                ? options.settings.baseContentServerUrl.trim().replace(/\/+$/, '')
+                : '');
+        const vegaBase = (customVegaBase || 'https://vegaplay.im').replace(/\/+$/, '');
+        if (!imdbId) return '';
+        if (type === 'tv') {
+            const sPad = String(s).padStart(2, '0');
+            const ePad = String(e).padStart(2, '0');
+            return `${vegaBase}/series/${imdbId}/s-${sPad}/ep-${ePad}`;
+        }
+        return `${vegaBase}/${imdbId}`;
+    }
 
-    const targetId = hasNum ? numId : (imdbId || rawId);
-    const nxBase = customBase || 'https://nxsha.space';
+    // Check for custom Nxsha base URL override in site settings
+    const customNxBase =
+        options.settings?.serverBaseUrls?.nxsha ||
+        (options.settings?.baseContentServer !== 'vegaplay' && options.settings?.baseContentServerUrl
+            ? options.settings.baseContentServerUrl.trim().replace(/\/+$/, '')
+            : '');
+
+    const targetId = hasNum ? String(numId) : imdbId;
+    if (!targetId) return '';
+    const nxBase = (customNxBase || 'https://nxsha.space').replace(/\/+$/, '');
 
     return type === 'tv'
         ? `${nxBase}/embed/tv/${targetId}/${s}/${e}?autoplay=true`
@@ -275,14 +337,20 @@ export const buildServerEmbedUrl = (
 };
 
 /**
- * Returns the next available fallback server (none — Nxsha is the sole server).
+ * Returns the next available fallback server that has not failed yet.
  */
 export const getNextFallbackServer = (
-    _currentServer: StreamServerKey,
-    _isAnime: boolean,
-    _failedServers: Set<StreamServerKey>,
-    _baseServer: StreamServerKey = 'nxsha'
+    currentServer: StreamServerKey,
+    isAnime: boolean,
+    failedServers: Set<StreamServerKey>,
+    baseServer: StreamServerKey = 'nxsha'
 ): StreamServerKey | null => {
+    const order = getFallbackOrder(baseServer, isAnime);
+    for (const candidate of order) {
+        if (candidate !== currentServer && !failedServers.has(candidate)) {
+            return candidate;
+        }
+    }
     return null;
 };
 

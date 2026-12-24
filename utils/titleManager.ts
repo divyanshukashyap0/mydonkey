@@ -2,6 +2,19 @@ import { FALLBACK_CATALOG } from '../services/fallbackCatalog';
 import { Content } from '../types';
 
 const TITLE_CACHE_KEY = 'mydonkey_content_titles';
+const MAX_CACHED_TITLES = 200;
+
+function persistTitleCache(cache: Record<string, string>) {
+    try {
+        const keys = Object.keys(cache);
+        const trimmed: Record<string, string> = {};
+        const start = Math.max(0, keys.length - MAX_CACHED_TITLES);
+        for (let i = start; i < keys.length; i++) {
+            trimmed[keys[i]] = cache[keys[i]];
+        }
+        localStorage.setItem(TITLE_CACHE_KEY, JSON.stringify(trimmed));
+    } catch (_) {}
+}
 
 // Fast in-memory cache mapping content ID -> title
 const memoryTitleMap: Record<string, string> = {};
@@ -41,7 +54,7 @@ export function saveContentTitle(id: string, title: string) {
         const cache = stored ? JSON.parse(stored) : {};
         if (cache[id] !== title) {
             cache[id] = title;
-            localStorage.setItem(TITLE_CACHE_KEY, JSON.stringify(cache));
+            persistTitleCache(cache);
         }
     } catch (_) {}
 }
@@ -76,9 +89,7 @@ export function bulkSaveContentTitles(items: Array<{ id?: string; tmdbId?: numbe
     }
 
     if (modified) {
-        try {
-            localStorage.setItem(TITLE_CACHE_KEY, JSON.stringify(cache));
-        } catch (_) {}
+        persistTitleCache(cache);
     }
 }
 

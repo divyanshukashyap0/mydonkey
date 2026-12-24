@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     Play,
     ThumbsUp,
@@ -19,6 +19,7 @@ import { Content, Episode, Season } from '../types';
 import { SeriesEpisodeProgress, isEpisodeWatched } from '../utils/episodeProgress';
 import { normalizeGenre, isIndianContent } from '../services/recommendationService';
 import { isTvDevice } from '../utils/tvMode';
+import { idbGet } from '../utils/idbCache';
 
 interface MobileWatchFeedProps {
     content: Content;
@@ -92,9 +93,30 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
     const [isSynopsisExpanded, setIsSynopsisExpanded] = useState(false);
     const [suggestionFilter, setSuggestionFilter] = useState<SuggestionFilter>('all');
     const [shareCopied, setShareCopied] = useState(false);
+    const [romSuggestionsPool, setRomSuggestionsPool] = useState<Content[]>([]);
     const isTvMode = isTvDevice();
 
     const isSeriesActive = isTV && !isTrailer;
+
+    // Because StoreContext offloads catalog data to ROM while VideoPlayer is open,
+    // read a compact suggestion pool directly from IndexedDB ROM only when MobileWatchFeed renders.
+    useEffect(() => {
+        if (allCatalogContent && allCatalogContent.length > 0) {
+            setRomSuggestionsPool([]);
+            return;
+        }
+        let cancelled = false;
+        idbGet<Content[]>('cachedContent').then((cached) => {
+            if (!cancelled && cached && cached.length > 0) {
+                setRomSuggestionsPool(cached.slice(0, 60));
+            }
+        }).catch(() => {});
+        return () => { cancelled = true; };
+    }, [allCatalogContent]);
+
+    const effectiveCatalogPool = (allCatalogContent && allCatalogContent.length > 0)
+        ? allCatalogContent
+        : romSuggestionsPool;
 
     const handleShare = async () => {
         if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(8);
@@ -119,14 +141,14 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
 
     // Rank suggested content tailored to what's currently playing
     const suggestions = useMemo(() => {
-        if (!allCatalogContent || allCatalogContent.length === 0) return [];
+        if (!effectiveCatalogPool || effectiveCatalogPool.length === 0) return [];
 
         const currentGenres = new Set((content.genres || []).map(normalizeGenre));
         const currentIsIndian = isIndianContent(content);
         const currentId = String(content.id || '');
         const currentTmdb = content.tmdbId ? String(content.tmdbId) : '';
 
-        const pool = allCatalogContent.filter((item) => {
+        const pool = effectiveCatalogPool.filter((item) => {
             if (!item || !item.title) return false;
             if (item.isPublished === false || item.isExclusive || item.accessCode) return false;
             if (String(item.id) === currentId) return false;
@@ -172,7 +194,7 @@ export const MobileWatchFeed: React.FC<MobileWatchFeedProps> = ({
         }
 
         return filtered.slice(0, 24).map((s) => s.item);
-    }, [allCatalogContent, content, suggestionFilter]);
+    }, [effectiveCatalogPool, content, suggestionFilter]);
 
     const releaseYear = (content as any).releaseYear || content.year || content.release_date?.split('-')[0];
     const ratingStr = content.vote_average && content.vote_average > 0 ? content.vote_average.toFixed(1) : null;

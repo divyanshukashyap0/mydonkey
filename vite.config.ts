@@ -93,7 +93,9 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024, // 15 MiB
+          globIgnores: ['**/*.apk', '**/*.mp4', '**/vendor-three*.js', '**/vendor-xlsx*.js'],
           navigateFallbackDenylist: [/^\/api/, /^\/sitemap\.xml$/, /^\/robots\.txt$/, /\.[a-zA-Z0-9]+$/],
         },
         manifest: {

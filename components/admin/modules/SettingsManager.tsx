@@ -47,7 +47,7 @@ const SettingsManager = () => {
         const serverObj = STREAM_SERVERS.find(s => s.key === activeServerKey);
         const serverLabel = serverObj ? `${serverObj.name} (${serverObj.tag})` : activeServerKey;
 
-        const itemsToUpdate = content.filter(c => c.imdbId || (c.videoUrl && (c.videoUrl.includes('/embed/') || c.videoUrl.includes('proxy.garageband.rocks') || c.videoUrl.includes('nxsha') || c.videoUrl.includes('bingr') || c.videoUrl.includes('vidstuck') || c.videoUrl.includes('vidlink'))));
+        const itemsToUpdate = content.filter(c => c.imdbId || (c.videoUrl && (c.videoUrl.includes('/embed/') || c.videoUrl.includes('proxy.garageband.rocks') || c.videoUrl.includes('nxsha') || c.videoUrl.includes('vegaplay') || c.videoUrl.includes('bingr') || c.videoUrl.includes('vidstuck') || c.videoUrl.includes('vidlink'))));
         
         if (itemsToUpdate.length === 0) {
             alert("No content items found with IMDb ID or embed stream URLs to update.");
@@ -79,7 +79,7 @@ const SettingsManager = () => {
                         if (activeServerKey === 'default') {
                             newUrl = buildEmbedUrl(imdbId || targetId, effectiveType, formData);
                         } else {
-                            newUrl = buildServerEmbedUrl(targetId, effectiveType, activeServerKey, { settings: formData });
+                            newUrl = buildServerEmbedUrl(targetId, effectiveType, activeServerKey, { imdbId: imdbId || undefined, settings: formData });
                         }
                         
                         batch.update(doc(db, 'content', item.id), {
@@ -535,6 +535,7 @@ const SettingsManager = () => {
                                         value={formData.baseContentServerUrl || ''}
                                         onChange={(e) => handleChange({ baseContentServerUrl: e.target.value })}
                                         placeholder={
+                                            formData.baseContentServer === 'vegaplay' ? 'https://vegaplay.im' :
                                             formData.baseContentServer === 'vidstuck' ? 'https://vidstuck.xyz' :
                                             formData.baseContentServer === 'nxsha' ? 'https://nxsha.space' :
                                             formData.baseContentServer === 'zxc' ? 'https://zxcstream.xyz' :
@@ -591,8 +592,8 @@ const SettingsManager = () => {
 
                             {(() => {
                                 const activeKey = formData.baseContentServer || 'nxsha';
-                                const moviePreviewUrl = buildServerEmbedUrl(27205, 'movie', activeKey, { settings: formData });
-                                const tvPreviewUrl = buildServerEmbedUrl(1396, 'tv', activeKey, { season: 1, episode: 1, settings: formData });
+                                const moviePreviewUrl = buildServerEmbedUrl(27205, 'movie', activeKey, { imdbId: 'tt1375666', settings: formData });
+                                const tvPreviewUrl = buildServerEmbedUrl(1396, 'tv', activeKey, { season: 1, episode: 1, imdbId: 'tt0903747', settings: formData });
 
                                 return (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

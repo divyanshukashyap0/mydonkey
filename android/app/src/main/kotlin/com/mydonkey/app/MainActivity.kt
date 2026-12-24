@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
         private val TRUSTED_HOST_SUFFIXES = listOf(
             "mydonkey.in",
             "nxsha.space",
+            "vegaplay.im",
             "accounts.google.com",
             "accounts.youtube.com",
             "firebaseapp.com",
@@ -393,6 +395,18 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         mainWebView?.onPause()
         super.onPause()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        mainWebView?.clearCache(false)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            mainWebView?.clearCache(false)
+        }
     }
 
     private fun getActiveCursorTargetView(): View? {
@@ -764,7 +778,7 @@ class MainActivity : ComponentActivity() {
         }
 
         applyCommonWebSettings(webView.settings)
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
         webView.addJavascriptInterface(MyDonkeyAndroidBridge(), "MyDonkeyAndroid")
 
         val cookieManager = CookieManager.getInstance()
